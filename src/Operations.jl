@@ -359,7 +359,7 @@ function sub(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     strs = vcat(h1.str, h2.str)
-    half = @view strs[begin+countTerms(h1):end]
+    half = @view strs[begin+countStrings(h1):end]
     map!(x->scale!(PauliStr(x), negRea), half)
     PauliSum(T, strs, MemoryChain(h1.coeff, h2.coeff), simplification)
 end

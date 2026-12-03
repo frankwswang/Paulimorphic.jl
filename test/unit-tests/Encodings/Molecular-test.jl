@@ -98,7 +98,7 @@ end
     oneSec = toDiracEnc(genJordanWignerEnc(3))
     h = [2e16 0.0 0.0; 0.0 2.0 0.0; 0.0 0.0 -2e16]
     res = gen1BodyOperatorSum(oneSec, h)
-    @test countTerms(res) == 4
+    @test countStrings(res) == 4
     @test res == PauliSum([pauli"III", pauli"ZII", pauli"IZI", pauli"IIZ"], 
                         [1.0, -1e16, -1.0, 1e16])
 end

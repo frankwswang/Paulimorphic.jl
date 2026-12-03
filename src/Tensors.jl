@@ -117,7 +117,7 @@ function formatPauliOpMatInfo(::Type{T}, h::PauliSum, nSite::Int=countSites(h);
     bitsMask = (UInt∘getPauliOpMatOrder)(nSite) - one(UInt) #> Also check `nSite` bound
     nShift = 8sizeof(UInt) - nSite #> Positive, since `nSite` has passed the check above
 
-    nTerm = countTerms(h)
+    nTerm = countStrings(h)
     coeffT = Complex{T}
     coeffs = Memory{coeffT}(undef, nTerm)
     xMasks = Memory{UInt}(undef, nTerm)

@@ -20,7 +20,7 @@ The following verb prefixes carry fixed meanings:
   [`checkNBodyInteTensor`](@ref)).
 
 * `count*`, `list*`, `get*`, `index*`, `find*`, and `contain*` query information about 
-  their input without altering it (e.g., [`countTerms`](@ref)).
+  their input without altering it (e.g., [`countStrings`](@ref)).
 
 * `gen*` and `build*` construct new objects (e.g., [`genLineGraph`](@ref), 
   [`buildMajoranaFrame`](@ref)).

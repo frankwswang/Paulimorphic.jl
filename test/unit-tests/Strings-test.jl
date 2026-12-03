@@ -309,7 +309,7 @@ end
     r = PauliSum(Float32, h)
 
     @test r isa PauliSum{Float32}
-    @test 1 == countTerms(r)        #> `1e-50` rounds to `0f0` and is dropped
+    @test 1 == countStrings(r)      #> `1e-50` rounds to `0f0` and is dropped
     @test r.coeff == [0f0 + 2f0im]
     @test r == PauliSum(r, true)    #> Canonicalization
     @test r.str[1] !== h.str[2]     #> Strings are rebuilt
@@ -326,11 +326,11 @@ end
 
     #> Coefficient summation accuracy check
     res1 = PauliSum(fill(pauli"X", 3), [1e16, 1.0, -1e16])
-    @test countTerms(res1) == 1
+    @test countStrings(res1) == 1
     @test res1.coeff == Complex{Float64}[1.0]
 
     res2 = PauliSum(fill(pauli"X", 4), [1e16, 1.0, -1e16, -1.0])
-    @test countTerms(res2) == 0
+    @test countStrings(res2) == 0
 
     #> `simplification=false`: equal strings are merged all the same (the canonical form 
     #> is unconditional); only the terms whose merged coefficient is exactly zero are 
@@ -338,7 +338,7 @@ end
     res3 = PauliSum(fill(pauli"X", 3), [1e16, 1.0, -1e16], false)
     @test res3 == res1
     res4 = PauliSum(fill(pauli"X", 4), [1e16, 1.0, -1e16, -1.0], false)
-    @test countTerms(res4) == 1 && res4.coeff == Complex{Float64}[0.0]
+    @test countStrings(res4) == 1 && res4.coeff == Complex{Float64}[0.0]
     @test isCanonical(res4) && !isCanonical(res4, true)
     @test res4 == PauliSum(res4, false) && PauliSum(res4) == res2
 
@@ -366,7 +366,7 @@ end
     @test PauliSum(Rational{Int16}, fill(pauli"X", 2), [0.1, 0.4]).coeff == 
           Complex{Rational{Int16}}[1//2]
     #> Terms whose `Complex{T}`-converted coefficients are zero are dropped
-    @test countTerms(PauliSum(Float32, fill(pauli"X", 2), [1e-50, 1e-50])) == 0
+    @test countStrings(PauliSum(Float32, fill(pauli"X", 2), [1e-50, 1e-50])) == 0
 
     #> Exact coefficient types: a fixed-width integer overflow throws instead of wrapping 
     #> around, in the merge of equal strings as well as in the phase absorption, whereas 
@@ -385,7 +385,7 @@ end
     strs = [pauli"X", pauli"Z", pauli"X", pauli"Y", pauli"X", pauli"Z"]
     cs = [0.1, -0.7, 0.2, 1e-3, -0.3, 0.7]
     ref = PauliSum(strs, cs)
-    @test countTerms(ref) == 2 && ref.coeff == ComplexF64[2.0^-55, 1e-3] #> `X`: 2⁻⁵⁵
+    @test countStrings(ref) == 2 && ref.coeff == ComplexF64[2.0^-55, 1e-3] #> `X`: 2⁻⁵⁵
     for p in ([2, 1, 3, 6, 5, 4], [6, 5, 4, 3, 2, 1], [3, 1, 5, 2, 6, 4], 
               [5, 3, 1, 4, 2, 6])
         @test PauliSum(strs[p], cs[p]) == ref
@@ -423,6 +423,24 @@ end
     end
 end
 
+@testset "countStrings" begin
+    #> A `PauliStr` is itself a single string, regardless of its phase or site count
+    @test countStrings(pauli"XZ") == countStrings(pauli"-iXZ") == 1
+    @test countStrings(PauliStr()) == 1 #> The zero-site `PauliStr`
+
+    #> A `PauliSum` stores one string per term, so an empty sum holds none
+    @test countStrings(PauliSum(Float64)) == 0
+    @test countStrings(PauliSum([pauli"XX", pauli"IZ", pauli"ZI"], [1.0, 2.0, 3.0])) == 3
+
+    #> Every stored string is counted: the strings of terms with zero coefficients, and 
+    #> equal strings (through the aliasing form of `indexTerm`), are included
+    @test countStrings(PauliSum([pauli"X", pauli"Z"], [1.0, 0.0], false)) == 2
+    @test countStrings(PauliSum([pauli"X", pauli"Z"], [1.0, 0.0])) == 1
+    hd = PauliSum([pauli"X", pauli"Z"], [1.0, 2.0])
+    stamp!(indexTerm(hd, 1, false).first, 1, symX) #> `Z` -> `X`: equal strings
+    @test countStrings(hd) == 2 && !isCanonical(hd)
+end
+
 @testset "indexTerm" begin
     h = PauliSum([pauli"XX", pauli"IZ", pauli"ZI"], [1.0, 2.0, 3.0])
     #> Canonical order (weight, then highest differing site): ZI, IZ, XX
@@ -449,7 +467,7 @@ end
     terms = listTerms(h)
     @test terms isa Vector{Pair{PauliStr, ComplexF64}}
     @test terms == [pauli"ZI" => 3.0, pauli"IZ" => 2.0im, pauli"XX" => 1.0]
-    @test length(terms) == countTerms(h)
+    @test length(terms) == countStrings(h)
 
     #> Element-wise agreement with `indexTerm`
     @test all(terms[i] == indexTerm(h, i) for i in eachindex(terms))
@@ -483,7 +501,7 @@ end
     setCoeff!(h, 0, 3) #> `Real` input: converted, not rejected
     @test length(h.str) == 3 && iszero(h.coeff[end])
     @test isCanonical(h) && !isCanonical(h, true)
-    @test h == PauliSum(h, false) && countTerms(PauliSum(h)) == 2
+    @test h == PauliSum(h, false) && countStrings(PauliSum(h)) == 2
 
     #> Out-of-range `i` throws `DomainError` before any mutation occurs
     @test_throws DomainError setCoeff!(h, 99.0, 0)
@@ -702,7 +720,7 @@ hTurn = PauliSum([pauli"Z", pauli"X"], [2.0im, 1.0])
 indexTerm(hTurn, 1, false).first.phase = posImg #> `hTurn` represents `-2*Z + X`
 @test !isCanonical(hTurn) && isHermitian(hTurn)
 hSpare = PauliSum([pauli"I", pauli"X"], [1.0, 0.0], false)
-@test  isIdentity(hSpare) && countTerms(hSpare) == 2
+@test  isIdentity(hSpare) && countStrings(hSpare) == 2
 setCoeff!(hSpare, 1e-300, 2)
 @test !isIdentity(hSpare)
 #>> The stored terms settle the Hermiticity of `hReal` (real coefficients of Hermitian 
@@ -792,7 +810,7 @@ end
     @test isCanonical(hs) && sumCoeffs(hs) == sumCoeffs(PauliSum(hs)) == Complex(1.0)
     hk = PauliSum([pauli"XI", pauli"YY", pauli"ZI", pauli"IZ"], [1e16, 5.0, 1.0, -1e16])
     hk = sub(hk, pauli"YY"=>5.0, false)
-    @test countTerms(hk) == 4 && iszero(hk.coeff[end])
+    @test countStrings(hk) == 4 && iszero(hk.coeff[end])
     @test sumCoeffs(hk) == sumCoeffs(PauliSum(hk)) == Complex(1.0)
     #>> Equal strings (through the aliasing form of `indexTerm`)
     hd = PauliSum([pauli"X", pauli"Z"], [1.0, 2.0])

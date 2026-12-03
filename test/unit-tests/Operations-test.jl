@@ -92,10 +92,11 @@ end
     @test resZero.str == [pauli"X"] && resZero.coeff == Complex{Int}[0]
     @test isCanonical(resZero) && !isCanonical(resZero, true)
     @test PauliSum(resZero, true) == PauliSum(Int)
-    @test countTerms(add(h1, h1, false)) == countTerms(add(h1, mul(h1, negRea), false)) == 1
-    @test countTerms(add(h1, pauli"XZ"=>-2, false)) == 1
+    @test countStrings(add(h1, h1, false)) == 
+          countStrings(add(h1, mul(h1, negRea), false)) == 1
+    @test countStrings(add(h1, pauli"XZ"=>-2, false)) == 1
     hOne = PauliSum([pauli"XZ"], [1])
-    @test countTerms(add(hOne, mul(pauli"XZ", negRea), false)) == 1
+    @test countStrings(add(hOne, mul(pauli"XZ", negRea), false)) == 1
 
     #>> 11. Round trip with indexTerm
     h3 = PauliSum([pauli"XZ"], [0.5])
@@ -179,7 +180,7 @@ end
     #>> `simplification=false` merges all the same, retaining an exactly cancelled term
     @test combine([ha, hb, hc], false) == combine([ha, hb, hc])
     @test combine([ha, hc], false).coeff == ComplexF64[0.0] #> `1.0 - 1.0`, retained
-    @test countTerms(combine([ha, hc])) == 0
+    @test countStrings(combine([ha, hc])) == 0
     #>> Mixed chains including a `PauliStr` use the n-ary method as well
     @test ha + hc + pauli"Z" == PauliSum([pauli"Z"], [1.0])
     #>> A single `PauliStr` stored in a mixed-type container
@@ -315,10 +316,11 @@ end
     @test resZero.str == [pauli"X"] && resZero.coeff == Complex{Int}[0]
     @test isCanonical(resZero) && !isCanonical(resZero, true)
     @test PauliSum(resZero, true) == PauliSum(Int)
-    @test countTerms(sub(h1, h1, false)) == countTerms(sub(h1, pauli"XZ"=>2, false)) == 1
+    @test countStrings(sub(h1, h1, false)) == 
+          countStrings(sub(h1, pauli"XZ"=>2, false)) == 1
     hOne = PauliSum([pauli"XZ"], [1])
     resStr = sub(hOne, pauli"XZ", false)
-    @test countTerms(resStr) == 1 && resStr == sub(pauli"XZ", hOne, false) #> Zero term
+    @test countStrings(resStr) == 1 && resStr == sub(pauli"XZ", hOne, false) #> Zero term
 
     #>> 11. Round trip with indexTerm: removing a sum's own term cancels it exactly
     h3 = PauliSum([pauli"XZ"], [0.5])
@@ -895,7 +897,7 @@ hTop = PauliSum([pauli"Z"], [typemax(Int)])
     @test_throws ArgumentError evalCommute(hXs, hZs)
     @test !checkAntiCom(hXs, hZs, false) && !checkCommute(hXs, hZs, false)
     acXZ = evalAntiCom(hXs, hZs, false) #>> `Inf + (-Inf)` leaves a `NaN` in each term
-    @test countTerms(acXZ) == 2 && all(isnan, acXZ.coeff)
+    @test countStrings(acXZ) == 2 && all(isnan, acXZ.coeff)
     @test evalCommute(hXs, hZs, false) == mul(hXs, hZs)
     #>> The self-commutator is valid as long as no non-finite coefficients exist initially
     hBig = PauliSum([pauli"X", pauli"Z"], [1e200, 1e200])
@@ -979,8 +981,8 @@ hTop = PauliSum([pauli"Z"], [typemax(Int)])
     #>> wider core data type that represents both of their products
     for hOther in (PauliSum(Int8), PauliSum([pauli"Z"], Int16[1]))
         @test checkAntiCom(hOther, hOverDup) && checkAntiCom(hOverDup, hOther)
-        @test countTerms(evalAntiCom(hOther, hOverDup)) == 0
-        @test countTerms(evalAntiCom(hOverDup, hOther)) == 0
+        @test countStrings(evalAntiCom(hOther, hOverDup)) == 0
+        @test countStrings(evalAntiCom(hOverDup, hOther)) == 0
     end
     #>> `checkCommute` and `evalCommute` first compare the canonical forms of both 
     #>> operands, which are formed at the promoted core data type. With a partner of its 
@@ -1006,7 +1008,7 @@ hTop = PauliSum([pauli"Z"], [typemax(Int)])
     #>> With a floating-point partner, no terms are merged for the comparison: `hOverDup` 
     #>> is left to the products, like a floating-point operand that stores `X` twice
     for (opL, opR) in ((hZeroDup, hOverDup), (hOverDup, hZeroDup))
-        @test checkCommute(opL, opR) && countTerms(evalCommute(opL, opR)) == 0
+        @test checkCommute(opL, opR) && countStrings(evalCommute(opL, opR)) == 0
     end
     hHalfZ = PauliSum([pauli"Z"], [0.5])
     @test !checkCommute(hOverDup, hHalfZ) && !checkCommute(hHalfZ, hOverDup)
@@ -1028,8 +1030,8 @@ hTop = PauliSum([pauli"Z"], [typemax(Int)])
     fill!(hNull.str, pauli"X")
     @test PauliSum(hNull) == PauliSum(Float64)
     for hTenth in (PauliSum([pauli"Z"], [0.1]), PauliSum([pauli"X"], [0.1]))
-        @test checkCommute(hNull, hTenth) == (countTerms(evalCommute(hNull, hTenth)) == 0)
-        @test checkAntiCom(hNull, hTenth) == (countTerms(evalAntiCom(hNull, hTenth)) == 0)
+        @test checkCommute(hNull, hTenth) == (countStrings(evalCommute(hNull, hTenth)) == 0)
+        @test checkAntiCom(hNull, hTenth) == (countStrings(evalAntiCom(hNull, hTenth)) == 0)
     end
     @test !checkCommute(hNull, PauliSum([pauli"Z"], [0.1]))
     @test !checkAntiCom(hNull, PauliSum([pauli"X"], [0.1]))
@@ -1042,8 +1044,8 @@ hTop = PauliSum([pauli"Z"], [typemax(Int)])
     hOneZ = PauliSum([pauli"ZI"], [1.0])
     @test PauliSum(hTinyX) == PauliSum(Float64)
     @test !checkCommute(hTinyX, hOneZ) && !checkCommute(hOneZ, hTinyX, false)
-    @test checkCommute(hTinyX, hOneZ) == (countTerms(evalCommute(hTinyX, hOneZ)) == 0)
-    @test checkAntiCom(hTinyX, hOneZ) == (countTerms(evalAntiCom(hTinyX, hOneZ)) == 0)
+    @test checkCommute(hTinyX, hOneZ) == (countStrings(evalCommute(hTinyX, hOneZ)) == 0)
+    @test checkAntiCom(hTinyX, hOneZ) == (countStrings(evalAntiCom(hTinyX, hOneZ)) == 0)
     #>> For exact core data types, the same layout is the zero operator
     hNullInt = PauliSum([pauli"X", pauli"Y", pauli"Z"], [1, 2, -3])
     fill!(hNullInt.str, pauli"X")
@@ -1190,7 +1192,7 @@ end
     #>> A zero-coefficient term is disregarded as well when the operand that stores it is 
     #>> the one converted to the promoted type
     hSpare = PauliSum([pauli"X", pauli"Z"], Int8[1, 0], false)
-    @test countTerms(hSpare) == 2
+    @test countStrings(hSpare) == 2
     for hOne in (PauliSum([pauli"X"], Int16[1]), PauliSum([pauli"X"], [1.0]))
         @test checkAdjoint(hSpare, hOne) && checkAdjoint(hOne, hSpare)
     end

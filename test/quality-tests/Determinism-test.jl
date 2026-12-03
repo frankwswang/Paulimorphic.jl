@@ -142,8 +142,8 @@ end
 
     #> Explicitly associated binary chains round after every step (deterministic, but the 
     #> association decides the result)
-    @test countTerms((h1 + h2) + h3) == 0
-    @test countTerms((h1 + h3) + h2) == 1
+    @test countStrings((h1 + h2) + h3) == 0
+    @test countStrings((h1 + h3) + h2) == 1
 
     #> A chain of three or more terms is merged once, in the canonical order
     golden = PauliSum([s], [1e-17])
@@ -199,9 +199,9 @@ end
     #> `cxMagnitude` is exactly on the threshold under `evalMagnitude`, whereas `abs(cx)` 
     #> on FMA hardware exceeds it
     h = PauliSum([pauli"X"], [cx])
-    @test countTerms(curtail(h, cxMagnitude)) == 0
-    @test countTerms(curtail(h, cxMagnitude; inclusive=true)) == 1
-    @test countTerms(curtail(h, prevfloat(cxMagnitude))) == 1
+    @test countStrings(curtail(h, cxMagnitude)) == 0
+    @test countStrings(curtail(h, cxMagnitude; inclusive=true)) == 1
+    @test countStrings(curtail(h, prevfloat(cxMagnitude))) == 1
 
     #> The frustration edge weight `1.0 * evalMagnitude(cx)` lands on the threshold as well
     h2 = PauliSum([pauli"X", pauli"Z"], [cx, 1.0])

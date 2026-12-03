@@ -155,7 +155,7 @@ end
     strs = [pauli"IZ", pauli"X", pauli"-XI", pauli"iYI", pauli"-", pauli"IX", pauli"-IX", 
             pauli"ZZ"]
     hRaw = rawPSum(Int, strs, [2, 1, 3, 1, 5, 4, 4, 0])
-    @test !isCanonical(hRaw) && countTerms(hRaw) == 8 && countSites(hRaw) == 2
+    @test !isCanonical(hRaw) && countStrings(hRaw) == 8 && countSites(hRaw) == 2
     coeffsRaw = [2, 1, -3, -1, -5, 4, -4, 0]
     info = 3 => (UInt[0, 2, 2, 2, 0, 1, 1, 0], UInt[1, 0, 0, 2, 0, 0, 0, 3], coeffsRaw)
     @test formatPauliOpMatInfo(Int, hRaw) == info
@@ -478,7 +478,7 @@ end
     hDiag = PauliSum([genZZStr(i, j) for i in 1:nDiag for j in (i + 1):nDiag], 
                      ones(nDiag * (nDiag - 1) ÷ 2))
     nXMask, (xMasksDiag, zMasksDiag, coeffsDiag) = formatPauliOpMatInfo(Float64, hDiag)
-    @test nXMask == 1 && length(coeffsDiag) == countTerms(hDiag) == 66
+    @test nXMask == 1 && length(coeffsDiag) == countStrings(hDiag) == 66
     matDiag = toMatrix(hDiag) #> This call also compiles the one measured below
     @test nnz(matDiag) == 2^nDiag
     @test (@allocated toMatrix(hDiag)) < 2^20 #> 1 MiB

@@ -619,7 +619,7 @@ function checkDiracEnc(enc::PairwiseSumEnc, explicitError::Bool=false;
     if strRestricted
         for p in 1:nMode
             for op in toMajoranaPair(enc.first[begin+p-1]=>enc.second[begin+p-1], false)
-                isValidStr = if (isone∘countTerms)(op)
+                isValidStr = if (isone∘countStrings)(op)
                     coeff = first(op.coeff)
                     coeff == 1 || coeff == -1
                 else

@@ -1,6 +1,6 @@
 export PauliStr, @pauli_str, indexSite, PauliSum, countSites, countWeight, isCanonical, 
        canonicalize!, curtail, sanitize!, shift!, paste!, stamp!, reframe, compareSites, 
-       indexTerm, listTerms, setCoeff!, countTerms, isHermitian, isIdentity, toPauliStr, 
+       indexTerm, listTerms, setCoeff!, countStrings, isHermitian, isIdentity, toPauliStr, 
        sumCoeffs
 
 public absorbPhases!, sortStrings!
@@ -685,7 +685,7 @@ struct PauliSum{T<:SignedReal} <: DiscreteOperator
         checkPauliOpForm(h, checkForm)
         s = h.str
         c = h.coeff
-        indices = findall(i->selector(s[begin+i-1] => c[begin+i-1]), 1:countTerms(h))
+        indices = findall(i->selector(s[begin+i-1] => c[begin+i-1]), 1:countStrings(h))
         sKept = s[(indices .+= ( firstindex(s) - 1             ))]
         cKept = c[(indices .+= ( firstindex(c) - firstindex(s) ))]
         new{T}(sKept, cKept)
@@ -913,12 +913,19 @@ end
 
 
 """
-    countTerms(h::PauliSum) -> Int
+    countStrings(op::PauliStr) -> Int
 
-Return the number of terms (including terms with zero coefficients) stored in `h`, i.e., 
-the shared length of `h.str` and `h.coeff`. When `h` holds no terms, `0` is returned.
+    countStrings(op::PauliSum) -> Int
+
+Return the number of Pauli strings directly stored in `op`. For `op::PauliStr`, `1` is 
+always returned. For `op::PauliSum`, which stores exactly one string per term, the shared 
+length of `op.str` and `op.coeff` is returned; specifically, every stored string is 
+counted regardless whether all of they are distinct or any of them has zero coefficients. 
+When `op::PauliSum` holds no terms, `0` is returned.
 """
-countTerms(h::PauliSum) = length(h.str)
+countStrings(::PauliStr) = 1
+
+countStrings(op::PauliSum) = length(op.str)
 
 
 """
@@ -1156,7 +1163,7 @@ true
 """
 function isCanonical(h::PauliSum, checkSimplification::Bool=false)::Bool
     strs = h.str
-    (iszero∘countTerms)(h) && (return true)
+    (iszero∘countStrings)(h) && (return true)
     nSite = (countSites∘first)(strs)
 
     for (i, str) in enumerate(strs)
@@ -1205,7 +1212,7 @@ form cannot be restored in place: an `ArgumentError` is thrown before `h` is mut
 `h` should be rebuilt via `PauliSum(h, false)` (or `PauliSum(h)`) instead.
 """
 function canonicalize!(h::PauliSum)
-    (iszero∘countTerms)(h) && (return h)
+    (iszero∘countStrings)(h) && (return h)
     strs = h.str
     coeffs = h.coeff
 
@@ -1284,7 +1291,7 @@ function toExactCanonicalForm(h::PauliSum{T}, simplification::Bool=false
                               )::Pair{Bool, PauliSum{T}} where {T<:SignedReal}
     if T <: AbstractFloat
         hLocal = lazyCanonicalize(h, false) #> zero-coeff terms have to be kept
-        if countTerms(hLocal) < countTerms(h) #> Term count is only affected by merging
+        if countStrings(hLocal) < countStrings(h) #> Term count is only affected by merging
             false => h
         elseif simplification && any(iszero, hLocal.coeff)
             true => PauliSum(pair->!iszero(pair.second), hLocal, false)
@@ -1318,7 +1325,8 @@ function toExactCanonicalForm(::Type{T}, op::PauliSum, simplification::Bool=fals
         coeffs = convert(Memory{Complex{T}}, op.coeff) #> Conversion before term merging
         opNew = PauliSum(T, op.str, coeffs, false)
 
-        if T <: AbstractFloat && (coeffs != op.coeff || countTerms(opNew) < countTerms(op))
+        if T <: AbstractFloat && 
+           (coeffs != op.coeff || countStrings(opNew) < countStrings(op))
             false => opNew #> `opNew` is not an exact copy of `op`
         elseif simplification && any(iszero, opNew.coeff)
              true => PauliSum(pair->!iszero(pair.second), opNew, false)
@@ -1974,7 +1982,7 @@ end
 function isHermitian(op::PauliSum)
     if (all(isHermitian, op.str) && all(isreal, op.coeff)) || all(iszero, op.coeff)
         true
-    elseif (isone∘countTerms)(op) #> This branch assumes a single nonzero coefficient
+    elseif (isone∘countStrings)(op) #> This branch assumes a single nonzero coefficient
         c = first(op.coeff)
         iszero(real(c)) ? !isHermitian(op.str|>first) : false
     else #> The canonical form is only relied on when it represents `op` exactly
@@ -2010,14 +2018,14 @@ function isIdentity(op::PauliStr)
 end
 
 function isIdentity(op::PauliSum)
-    nTerm = countTerms(op)
+    nTerm = countStrings(op)
     if nTerm == 0
         false
     elseif nTerm == 1 && isIdentity(first(op.str))
         isone(first(op.coeff))
     else #> The canonical-form rebuild can throw, and is only relied on when it is exact
         isCan, opLocal = toExactCanonicalForm(op, true)
-        isCan && (isone∘countTerms)(opLocal) && isIdentity(first(opLocal.str)) && 
+        isCan && (isone∘countStrings)(opLocal) && isIdentity(first(opLocal.str)) && 
         isone(first(opLocal.coeff))
     end
 end
@@ -2185,7 +2193,7 @@ function sumCoeffs(selector::F, h::PauliSum{T}, ::Type{R}=T; checkForm::Bool=tru
     checkCoreDataTypeForPauliSum(R, :R) #> First ensure that `R` is a valid core data type
     accuT = (complex∘extendType)(R, T)
     checkPauliOpForm(h, checkForm)
-    nTerm = countTerms(h)
+    nTerm = countStrings(h)
     scope = (i for i in 1:nTerm if selector(h.str[begin+i-1] => h.coeff[begin+i-1])::Bool)
     neumaierSum(i->h.coeff[begin+i-1], accuT, scope) |> Complex{R}
 end

@@ -199,6 +199,44 @@ end
     pick = pair -> (pair.first == sX ? 1 : 2.0)
     @test combine(pick, Float64, [sX, sZ]) == combine(pick, Float64, mixed) == 
           PauliSum([sX, sZ], [1.0, 2.0])
+    #>> `absorbPhase=true` (default): `f` receives a phaseless copy of every string 
+    #>> paired with its phase-absorbed coefficient, the same pair whether a term's phase 
+    #>> is held by its string or by its coefficient; `absorbPhase=false` passes on the 
+    #>> data as stored, so the two representations of `im * Z` below give different results
+    sIZ = pauli"iZ"
+    hIZ = PauliSum(Float64, [sIZ]) #> Stores `Z => im`
+    adj = pair -> conj(pair.second) #> Gives the adjoint for phaseless strings
+    @test combine(adj, Float64, [sIZ]) == combine(adj, Float64, [hIZ]) == 
+          combine(adj, Float64, Union{PauliStr, PauliSum}[sIZ]) == -1.0im * sZ
+    @test combine(adj, Float64, [sIZ]; absorbPhase=false) == 
+          combine(adj, Float64, Union{PauliStr, PauliSum}[sIZ]; absorbPhase=false) == 
+          1.0im * sZ
+    @test combine(adj, Float64, [hIZ]; absorbPhase=false) == -1.0im * sZ
+    #>> A non-canonical `PauliSum` storing the phase in its string is treated as the bare 
+    #>> string is, and the phase absorption does not mutate it
+    hRaw = PauliSum([sZ], [1.0])
+    indexTerm(hRaw, 1, false).first.phase = posImg #> `hRaw` stores `iZ => 1.0`
+    @test combine(adj, Float64, [hRaw]) == -1.0im * sZ
+    @test combine(adj, Float64, [hRaw]; absorbPhase=false) == 1.0im * sZ
+    @test hRaw.str[begin].phase == posImg && hRaw.coeff == ComplexF64[1.0]
+    #>> Every phase is absorbed exactly once: mapping each term to its own coefficient 
+    #>> gives the same sum as `combine` without a callable
+    for absorbPhase in (true, false)
+        @test combine(last, Float64, [sIZ]; absorbPhase) == combine(Float64, [sIZ]) == hIZ
+        @test combine(last, Float64, [hRaw]; absorbPhase) == hIZ
+    end
+    #>> Ownership: only `absorbPhase=false` hands `f` the strings stored in `terms`
+    seen = PauliStr[]
+    record = pair -> (push!(seen, pair.first); 1)
+    combine(record, Int, [sX])
+    combine(record, Int, [sX]; absorbPhase=false)
+    @test seen[begin] == sX && seen[begin] !== sX && seen[end] === sX
+    #>> The phase absorption follows the overflow checking policy (`-128 * -1` overflows 
+    #>> `Int8`), whereas `absorbPhase=false` leaves the phase to the merge at `Int`
+    hEdge8 = PauliSum([sX], Int8[-128])
+    indexTerm(hEdge8, 1, false).first.phase = negRea #> `hEdge8` stores `-X => -128`
+    @test_throws OverflowError combine(last, Int, [hEdge8])
+    @test combine(last, Int, [hEdge8]; absorbPhase=false) == PauliSum([sX], [128])
     #>> A `PauliStr` takes no part in the promotion of core data types, so the core data 
     #>> type of a chained sum does not depend on where its strings are placed; `Int` is 
     #>> only resorted to when the sum holds no `PauliSum`

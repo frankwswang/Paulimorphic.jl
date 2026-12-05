@@ -912,6 +912,29 @@ function listTerms(h::PauliSum, copyStr::Bool=true)
 end
 
 
+function dissectTerms(finalizer::F, ::Type{C}, terms::AbstractVector{<:PauliStrOrSum}, 
+                      absorbPhase::Bool=true) where 
+                     {F<:AbstractCallable, C<:Complex{<:SignedReal}}
+    nStr = mapreduce(countStrings, +, terms, init=0)
+    strs = Memory{PauliStr}(undef, nStr)
+    coeffs = Memory{C}(undef, nStr)
+    i = 1
+
+    @inbounds while i <= nStr
+        term = terms[begin+i-1]
+        for (s, c) in (term isa PauliStr ? ((term, one(C)),) : zip(term.str, term.coeff))
+            sLocal = absorbPhase ? PauliStr(s) : s
+            cLocal = absorbPhase ? absorbPhase!(sLocal, c).second : c
+            strs[begin+i-1] = sLocal
+            coeffs[begin+i-1] = convert(C, finalizer(sLocal => cLocal))
+            i += 1
+        end
+    end
+
+    strs => coeffs
+end
+
+
 """
     countStrings(op::PauliStr) -> Int
 
@@ -993,17 +1016,25 @@ function absorbPhases!(strs::AbstractVector{PauliStr},
         throw(ArgumentError("`strs` and `storage` should have the same length."))
     end
 
-    for (i, str) in enumerate(strs)
-        phase = str.phase
-        if phase != posRea
-            valOld = storage[begin+i-1]
-            valNew = adaptMul(valOld, typeof(valOld)( evalPhase(phase) ))
-            storage[begin+i-1] = valNew
-            str.phase = posRea #> Reset only after the (overflow-checked) multiplication
-        end
+    @inbounds for (i, str) in enumerate(strs)
+        valOld = storage[begin+i-1]
+        valNew = absorbPhase!(str, valOld).second
+        valNew == valOld || (storage[begin+i-1] = valNew)
     end
 
     nothing
+end
+
+
+function absorbPhase!(str::PauliStr, coeff::C) where {C<:Complex{<:SignedReal}}
+    phase = str.phase
+
+    if phase != posRea
+        coeff = adaptMul(coeff, typeof(coeff)( evalPhase(phase) ))
+        str.phase = posRea #> Reset only after the (overflow-checked) multiplication
+    end
+
+    str => coeff
 end
 
 

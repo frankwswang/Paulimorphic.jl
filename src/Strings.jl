@@ -918,19 +918,42 @@ function dissectTerms(finalizer::F, ::Type{C}, terms::AbstractVector{<:PauliStrO
     nStr = mapreduce(countStrings, +, terms, init=0)
     strs = Memory{PauliStr}(undef, nStr)
     coeffs = Memory{C}(undef, nStr)
-    i = 1
 
+    i = 1
     for term in terms #> No `@inbounds` as `terms` might change during the iteration
-        for (s, c) in (term isa PauliStr ? ((term, one(C)),) : zip(term.str, term.coeff))
-            sLocal = passStoredStr ? s : PauliStr(s)
-            cLocal = passStoredStr ? c : transferPhase!(sLocal, c).second
-            strs[begin+i-1] = sLocal
-            coeffs[begin+i-1] = convert(C, finalizer(sLocal => cLocal))
-            i += 1
-        end
+        i = fillPauliTerms!(finalizer, strs, coeffs, i, term, passStoredStr)
     end
 
     strs => coeffs
+end
+
+function fillPauliTerms!(finalizer::F, strs::AbstractVector{PauliStr}, 
+                         coeffs::AbstractVector{C}, i::Int, term::PauliStrOrSum, 
+                         passStoredStr::Bool
+                         ) where {F<:AbstractCallable, C<:Complex{<:SignedReal}}
+    if length(strs) != length(coeffs)
+        throw(ArgumentError("`strs` and `coeffs` should have the same length."))
+    end
+
+    scope = term isa PauliStr ? (term=>one(C),) : zip(term.str, term.coeff)
+    for (s, c) in scope
+        sLocal, cLocal = finalizePauliTerm(finalizer, C, s=>c, passStoredStr)
+        strs[begin+i-1] = sLocal
+        coeffs[begin+i-1] = cLocal
+        i += 1
+    end
+
+    i
+end
+
+function finalizePauliTerm(finalizer::F, ::Type{C}, 
+                           term::Pair{PauliStr, <:Complex{<:SignedReal}}, 
+                           passStoredStr::Bool
+                           ) where {F<:AbstractCallable, C<:Complex{<:SignedReal}}
+    s, c = term
+    sLocal = passStoredStr ? s : PauliStr(s)
+    cLocal = passStoredStr ? c : transferPhase!(sLocal, c).second
+    sLocal => convert(C, finalizer(sLocal => cLocal))
 end
 
 

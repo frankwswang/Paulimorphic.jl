@@ -2,7 +2,8 @@ using Test
 using Random: Xoshiro
 using LinearAlgebra: kron
 using Paulimorphic
-using Paulimorphic: posRea, posImg, negRea, negImg, mul, add, combine, sub, toAdjoint
+using Paulimorphic: posRea, posImg, negRea, negImg, mul, add, combine, sub, toAdjoint, 
+                    dissectTerms
 
 @testset "Operations.jl" begin
 
@@ -244,6 +245,18 @@ end
         @test combine(last, Float64, [hXZ, hY3]; passStoredStr) == 
               combine(last, Float64, [hY3, hXZ]; passStoredStr) == hXZ + hY3
         @test combine(last, Float64, [PauliSum(Float64), hY3]; passStoredStr) == hY3
+    end
+    #>> Each element of `terms` passes through a function barrier, so `dissectTerms` only 
+    #>> allocates a few objects in total, whatever the element type of `terms` is, besides 
+    #>> copying the strings when `passStoredStr=false` (three objects for each string: a 
+    #>> `PauliStr` and its two `Memory` fields)
+    hBig = PauliSum([PauliStr([isodd(m >> k) ? symX : symZ for k in 0:9]) for m in 0:1023], 
+                    ones(1024))
+    for terms in ([hBig, hBig], PauliSum[hBig, PauliSum(Int, hBig)], 
+                  Union{PauliStr, PauliSum}[hBig, sX, hBig]), passStoredStr in (true, false)
+        limit = 2^5 + (passStoredStr ? 0 : 3 * sum(countStrings, terms))
+        dissectTerms(last, ComplexF64, terms, passStoredStr) #> Also compiles the call below
+        @test (@allocations dissectTerms(last, ComplexF64, terms, passStoredStr)) < limit
     end
     #>> A `PauliStr` takes no part in the promotion of core data types, so the core data 
     #>> type of a chained sum does not depend on where its strings are placed; `Int` is 

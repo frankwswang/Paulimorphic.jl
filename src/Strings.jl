@@ -913,18 +913,17 @@ end
 
 
 function dissectTerms(finalizer::F, ::Type{C}, terms::AbstractVector{<:PauliStrOrSum}, 
-                      absorbPhase::Bool=true) where 
+                      passStoredStr::Bool=false) where 
                      {F<:AbstractCallable, C<:Complex{<:SignedReal}}
     nStr = mapreduce(countStrings, +, terms, init=0)
     strs = Memory{PauliStr}(undef, nStr)
     coeffs = Memory{C}(undef, nStr)
     i = 1
 
-    @inbounds while i <= nStr
-        term = terms[begin+i-1]
+    @inbounds for term in terms
         for (s, c) in (term isa PauliStr ? ((term, one(C)),) : zip(term.str, term.coeff))
-            sLocal = absorbPhase ? PauliStr(s) : s
-            cLocal = absorbPhase ? absorbPhase!(sLocal, c).second : c
+            sLocal = passStoredStr ? s : PauliStr(s)
+            cLocal = passStoredStr ? c : transferPhase!(sLocal, c).second
             strs[begin+i-1] = sLocal
             coeffs[begin+i-1] = convert(C, finalizer(sLocal => cLocal))
             i += 1
@@ -943,8 +942,8 @@ end
 Return the number of Pauli strings directly stored in `op`. For `op::PauliStr`, `1` is 
 always returned. For `op::PauliSum`, which stores exactly one string per term, the shared 
 length of `op.str` and `op.coeff` is returned; specifically, every stored string is 
-counted regardless whether all of they are distinct or any of them has zero coefficients. 
-When `op::PauliSum` holds no terms, `0` is returned.
+counted regardless of whether they are all distinct or any of them has a zero 
+coefficient. When `op::PauliSum` holds no terms, `0` is returned.
 """
 countStrings(::PauliStr) = 1
 
@@ -1018,15 +1017,15 @@ function absorbPhases!(strs::AbstractVector{PauliStr},
 
     @inbounds for (i, str) in enumerate(strs)
         valOld = storage[begin+i-1]
-        valNew = absorbPhase!(str, valOld).second
-        valNew == valOld || (storage[begin+i-1] = valNew)
+        valNew = transferPhase!(str, valOld).second
+        valNew === valOld || (storage[begin+i-1] = valNew) #> `-0.0 !== 0.0` is included
     end
 
     nothing
 end
 
 
-function absorbPhase!(str::PauliStr, coeff::C) where {C<:Complex{<:SignedReal}}
+function transferPhase!(str::PauliStr, coeff::C) where {C<:Complex{<:SignedReal}}
     phase = str.phase
 
     if phase != posRea

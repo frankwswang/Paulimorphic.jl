@@ -188,7 +188,7 @@ falls back to calling the second method with all the terms encapsulated into the
 This function also provides a third method signature:
 
     combine(f::F, ::Type{T}, terms::AbstractVector{<:$PauliStrOrSum}, 
-            simplification::Bool=true; copyStr::Bool=true
+            simplification::Bool=true; passStoredStr::Bool=false
             ) where {F<:$AbstractCallable, T<:SignedReal} -> 
     PauliSum{T}
 
@@ -201,13 +201,13 @@ where `T1` must be convertible to `Complex{T}` through `Base.convert`. For every
 `terms`, if `term isa PauliStr`, `term` is associated with `one(Complex{T})` to form a 
 `strCoeffPair`; else (i.e., `term isa PauliSum`) `term.str[i]::PauliStr` is associated with 
 `term.coeff[i]` to form a `strCoeffPair` at each possible value of `i`. Specifically, when 
-`copyStr=false`, `strCoeffPair.first` directly references each such `PauliStr` (i.e., 
+`passStoredStr=true`, `strCoeffPair.first` directly references each such `PauliStr` (i.e., 
 no data copying) and `strCoeffPair.second` references its associated coefficient. When 
-`copyStr=true` (by default), `strCoeffPair.first` instead references a fresh copy of 
+`passStoredStr=false` (by default), `strCoeffPair.first` instead references a fresh copy of 
 each such `PauliStr` with the copy's phase absorbed into the associated coefficient 
-(expressed as the same data type). Consequently, `f` receive the same `strCoeffPair` even 
-if the phase is stored differently for representing the same scaled Pauli string (e.g., 
-`pauli"iZ"` versus `PauliSum([pauli"Z"], [1im])`).
+(expressed as the same data type). Consequently, `f` receives the same `strCoeffPair` 
+even if the phase is stored differently for representing the same scaled Pauli string 
+(e.g., `pauli"iZ"` versus `PauliSum([pauli"Z"], [1im])`).
 
 In both cases of `strCoeffPair`, the returned `PauliSum{T}` is the sum of every 
 `strCoeffPair.first` scaled by `convert(Complex{T}, f(strCoeffPair))`, so the level of 
@@ -225,7 +225,7 @@ julia> f = (scPair->conj(scPair.second));
 julia> Paulimorphic.combine(f, Int, [pauli"iZ"]) == -1im * pauli"Z"
 true
 
-julia> Paulimorphic.combine(f, Int, [pauli"iZ"], copyStr=false) == 1im * pauli"Z"
+julia> Paulimorphic.combine(f, Int, [pauli"iZ"], passStoredStr=true) == 1im * pauli"Z"
 true
 ```
 
@@ -234,11 +234,11 @@ true
     permutation of `terms`, and it also does not reference any data in `terms`.
 """
 function combine(f::F, ::Type{T}, terms::AbstractVector{<:PauliStrOrSum}, 
-                 simplification::Bool=true; copyStr::Bool=true
+                 simplification::Bool=true; passStoredStr::Bool=false
                  ) where {F<:AbstractCallable, T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     isempty(terms) && (return PauliSum(T))
-    strs, coeffs = dissectTerms(f, Complex{T}, terms, copyStr)
+    strs, coeffs = dissectTerms(f, Complex{T}, terms, passStoredStr)
     PauliSum(T, strs, coeffs, simplification)
 end
 

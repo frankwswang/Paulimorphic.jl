@@ -380,6 +380,10 @@ end
     @test_throws OverflowError PauliSum([pauli"-X"], [typemin(Int)])
     @test_throws OverflowError PauliSum([pauli"-X"], [typemin(Int8)])
     @test PauliSum(Int, [pauli"-X"], [typemin(Int8)]) == PauliSum([pauli"X"], [128])
+    #> Floating-point types: the phase absorption is an IEEE 754 multiplication, so a 
+    #> retained zero coefficient keeps the sign it gets (`-1 * (0.0 + 0.0im)` is 
+    #> `-0.0 + 0.0im`)
+    @test signbit(real(PauliSum([pauli"-X"], [0.0], false).coeff[begin]))
 
     #> Input-order independence: the same multiset of terms gives an identical sum
     strs = [pauli"X", pauli"Z", pauli"X", pauli"Y", pauli"X", pauli"Z"]

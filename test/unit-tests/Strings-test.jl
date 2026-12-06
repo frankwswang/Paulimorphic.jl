@@ -1,6 +1,6 @@
 using Test
 using Paulimorphic
-using Paulimorphic: posRea, posImg, negRea, negImg, mul, sub, compareBits, 
+using Paulimorphic: posRea, posImg, negRea, negImg, mul, sub, compareBits, absorbPhases!, 
                     isExplicitZeroOp, sortStrings!, checkPauliTermOrder, isPlainPauliStr, 
                     genPlainPauliStrKey, directOrderPauliStr, checkSiteCountMatch
 using Random
@@ -606,6 +606,20 @@ end
     @test hi.str[begin+1].phase == negRea && hi.coeff[begin+1] == Complex(typemin(Int))
     @test PauliSum(Int128, hi) == 
           PauliSum([pauli"X", pauli"Z"], [-Int128(typemin(Int)), Int128(1)])
+end
+
+@testset "absorbPhases!" begin
+    #> A unit coefficient (`isone` also holds for `1 - 0im`) takes the converted phase 
+    #> value, which equals the product bit for bit: its zero part is `+0.0` either way
+    for C in (ComplexF16, ComplexF32, ComplexF64, Complex{BigFloat}, Complex{Int8}, 
+              Complex{Rational{Int}}), 
+        unit in (C(1, 0), C(1, -0.0)), phase in (posImg, negRea, negImg)
+        strs, storage = [PauliStr(1, symX, phase)], [unit]
+        phaseVal = convert(C, evalPhase(phase))
+        @test absorbPhases!(strs, storage) === nothing
+        @test isequal(storage[begin], phaseVal) && isequal(unit * phaseVal, phaseVal)
+        @test strs[begin].phase == posRea
+    end
 end
 
 @testset "sortStrings!" begin

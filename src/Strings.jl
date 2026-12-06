@@ -1052,7 +1052,8 @@ function transferPhase!(str::PauliStr, coeff::C) where {C<:Complex{<:SignedReal}
     phase = str.phase
 
     if phase != posRea
-        coeff = adaptMul(coeff, typeof(coeff)( evalPhase(phase) ))
+        phaseVal = convert(C, evalPhase(phase))
+        coeff = isone(coeff) ? phaseVal : adaptMul(coeff, phaseVal)
         str.phase = posRea #> Reset only after the (overflow-checked) multiplication
     end
 

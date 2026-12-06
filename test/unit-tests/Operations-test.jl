@@ -199,9 +199,9 @@ end
     pick = pair -> (pair.first == sX ? 1 : 2.0)
     @test combine(pick, Float64, [sX, sZ]) == combine(pick, Float64, mixed) == 
           PauliSum([sX, sZ], [1.0, 2.0])
-    #>> `passStoredStr=true` (default): `f` receives a phaseless copy of every string 
+    #>> `passStoredStr=false` (default): `f` receives a phaseless copy of every string 
     #>> paired with its phase-absorbed coefficient, the same pair whether a term's phase 
-    #>> is held by its string or by its coefficient; `passStoredStr=false` passes on the 
+    #>> is held by its string or by its coefficient; `passStoredStr=true` passes on the 
     #>> data as stored, so the two representations of `im * Z` below give different results
     sIZ = pauli"iZ"
     hIZ = PauliSum(Float64, [sIZ]) #> Stores `Z => im`

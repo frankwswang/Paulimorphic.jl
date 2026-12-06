@@ -920,7 +920,7 @@ function dissectTerms(finalizer::F, ::Type{C}, terms::AbstractVector{<:PauliStrO
     coeffs = Memory{C}(undef, nStr)
     i = 1
 
-    @inbounds for term in terms
+    for term in terms #> No `@inbounds` as `terms` might change during the iteration
         for (s, c) in (term isa PauliStr ? ((term, one(C)),) : zip(term.str, term.coeff))
             sLocal = passStoredStr ? s : PauliStr(s)
             cLocal = passStoredStr ? c : transferPhase!(sLocal, c).second

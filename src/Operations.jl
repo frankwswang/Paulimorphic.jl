@@ -816,6 +816,53 @@ function checkCommute(op1::PauliStr, op2::PauliStr, ::Bool=true)::Bool
     iseven(parity)
 end
 
+
+function selectProdSum(selector::F, ::Type{T}, op1::PauliStr, op2::PauliStr
+                       ) where {F<:AbstractCallable, T<:SignedReal}
+    selector(op1, op2) ? PauliSum(T, (genMemory∘mul)(op1, op2)) : PauliSum(T)
+end
+
+function selectProdSum(selector::F, ::Type{T}, op1::PauliStr, op2::PauliSum
+                       ) where {F<:AbstractCallable, T<:SignedReal}
+    selLocal = (pair::Pair{PauliStr, <:Complex{<:SignedReal}})->selector(op1, pair.first)
+    mul(T, op1, PauliSum(selLocal, op2, false))
+end
+
+function selectProdSum(selector::F, ::Type{T}, op1::PauliSum, op2::PauliStr
+                       ) where {F<:AbstractCallable, T<:SignedReal}
+    selLocal = (pair::Pair{PauliStr, <:Complex{<:SignedReal}})->selector(pair.first, op2)
+    mul(T, PauliSum(selLocal, op1, false), op2)
+end
+
+function selectProdSum(selector::F, ::Type{T}, op1::PauliSum, op2::PauliSum
+                       ) where {F<:AbstractCallable, T<:SignedReal}
+    strs1 = op1.str
+    strs2 = op2.str
+    nStr1 = countStrings(op1)
+    nStr2 = countStrings(op2)
+    coeffs1 = op1.coeff
+    coeffs2 = op2.coeff
+    
+    @inbounds begin
+        idxPairs = ((i, j) for j in 1:nStr2 for i in 1:nStr1 
+                    if selector(strs1[begin+i-1], strs2[begin+j-1]))
+        s = map(idxPairs) do (i, j);      mul(  strs1[begin+i-1],   strs2[begin+j-1]) end
+        c = map(idxPairs) do (i, j); adaptMul(coeffs1[begin+i-1], coeffs2[begin+j-1]) end
+    end
+    PauliSum(T, s, c)
+end
+
+function selectProdSum(selector::F, op1::PauliStrOrSum, op2::PauliStrOrSum
+                       ) where {F<:AbstractCallable}
+    coreT = if (op1 isa PauliStr) && (op2 isa PauliStr)
+        getCoreDataType(PauliStr)
+    else
+        promoteCoreType(op1, op2)
+    end
+    selectProdSum(selector, coreT, op1, op2)
+end
+
+
 function checkCommute(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=true)
     res = checkEqualFinitePauliOps(op1, op2, onlyFinite)
     ismissing(res) ? (return false) : (res && (return true))
@@ -823,13 +870,9 @@ function checkCommute(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=t
     #> Zero operators commute with any operators
     (isExplicitZeroOp(op1) || isExplicitZeroOp(op2)) && (return true)
 
-    prod1 = mul(op1, op2)::PauliSum
-    checkFinitePauliCoeffs(prod1, Symbol("op1 * op2"), onlyFinite) || (return false)
-
-    prod2 = mul(op2, op1)::PauliSum
-    checkFinitePauliCoeffs(prod2, Symbol("op2 * op1"), onlyFinite) || (return false)
-
-    prod1 == prod2
+    op = selectProdSum(checkAntiCom, op1, op2)::PauliSum
+    checkFinitePauliCoeffs(op, Symbol("op1 * op2"), onlyFinite) || (return false)
+    (iszero∘countStrings)(op)
 end
 
 
@@ -867,16 +910,9 @@ function checkAntiCom(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=t
     #> Zero operators anticommute with any operators
     (isExplicitZeroOp(op1) || isExplicitZeroOp(op2)) && (return true)
 
-    prod1 = mul(op1, op2)::PauliSum
-    checkFinitePauliCoeffs(prod1, Symbol("op1 * op2"), onlyFinite) || (return false)
-
-    prod2 = mul(op2, op1)::PauliSum
-    checkFinitePauliCoeffs(prod2, Symbol("op2 * op1"), onlyFinite) || (return false)
-
-    prod1.str == prod2.str || (return false)
-    all(zip(prod1.coeff, prod2.coeff)) do (coeff1, coeff2)
-        checkNeg(coeff1, coeff2)
-    end
+    op = selectProdSum(checkCommute, op1, op2)::PauliSum
+    checkFinitePauliCoeffs(op, Symbol("op1 * op2"), onlyFinite) || (return false)
+    (iszero∘countStrings)(op)
 end
 
 
@@ -929,7 +965,8 @@ checking policy of `PauliSum`.
 function evalCommute(op1::PauliStr, op2::PauliStr, ::Bool=true)
     prod1 = mul(op1, op2)
     prod2 = mul(op2, op1)
-    prod1 == prod2 ? PauliSum(Int) : PauliSum(Int, [prod1, scale!(prod2, PhaseFactor(2))])
+    coreT = getCoreDataType(PauliStr)
+    prod1 == prod2 ? PauliSum(coreT) : PauliSum(coreT, [prod1, scale!(prod2, negRea)])
 end
 
 function evalCommute(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=true)
@@ -937,14 +974,10 @@ function evalCommute(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=tr
         return PauliSum(promoteCoreType(op1, op2))
     end
 
-    prod1 = mul(op1, op2)::PauliSum
-    onlyFinite && checkFinitePauliCoeffs(prod1, Symbol("op1 * op2"))
-
-    prod2 = mul(op2, op1)::PauliSum
-    onlyFinite && checkFinitePauliCoeffs(prod2, Symbol("op2 * op1"))
-
-    coeffs = MemoryChain(prod1.coeff, map(adaptNeg, prod2.coeff))
-    PauliSum(MemoryChain(prod1.str, prod2.str), coeffs)
+    op = selectProdSum(checkAntiCom, op1, op2)::PauliSum
+    checkFinitePauliCoeffs(op, Symbol("op1 * op2"), onlyFinite) || (return false)
+    scale!(op, eltype(op.coeff)(2))
+    op
 end
 
 
@@ -986,7 +1019,8 @@ in method `evalAntiCom(::PauliStr, ::PauliStr, onlyFinite::Bool)`.
 function evalAntiCom(op1::PauliStr, op2::PauliStr, ::Bool=true)
     prod1 = mul(op1, op2)
     prod2 = mul(op2, op1)
-    prod1 == prod2 ? PauliSum(Int, [prod1, prod2]) : PauliSum(Int)
+    coreT = getCoreDataType(PauliStr)
+    prod1 == prod2 ? PauliSum(coreT, [prod1, prod2]) : PauliSum(coreT)
 end
 
 function evalAntiCom(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=true)
@@ -996,13 +1030,10 @@ function evalAntiCom(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=tr
         end
     end
 
-    prod1 = mul(op1, op2)::PauliSum
-    onlyFinite && checkFinitePauliCoeffs(prod1, Symbol("op1 * op2"))
-
-    prod2 = mul(op2, op1)::PauliSum
-    onlyFinite && checkFinitePauliCoeffs(prod2, Symbol("op2 * op1"))
-
-    PauliSum(MemoryChain(prod1.str, prod2.str), MemoryChain(prod1.coeff, prod2.coeff))
+    op = selectProdSum(checkCommute, op1, op2)::PauliSum
+    checkFinitePauliCoeffs(op, Symbol("op1 * op2"), onlyFinite) || (return false)
+    scale!(op, eltype(op.coeff)(2))
+    op
 end
 
 

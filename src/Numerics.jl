@@ -85,7 +85,28 @@ function adaptMul(num1::T, num2::T) where {T<:RealOrComplex}
     end
 end
 
-adaptMul(num1::RealOrComplex, num2::RealOrComplex) = adaptMul(promote(num1, num2)...)
+function adaptMul(num1::T, num2::Complex{T}) where {T<:RealOrComplex}
+    x2, y2 = reim(num2)
+    Complex(adaptMul(num1, x2), adaptMul(num1, y2))
+end
+
+function adaptMul(num1::Complex{T}, num2::T) where {T<:Real}
+    x1, y1 = reim(num1)
+    Complex(adaptMul(x1, num2), adaptMul(y1, num2))
+end
+
+function adaptMul(num1::RealOrComplex, num2::RealOrComplex)
+    T1, T2 = typeof(num1), typeof(num2)
+    if T1 <: Real && T2 <: Complex
+        coreT = promote_type(T1, real(T2))
+        adaptMul(convert(coreT, num1), convert(Complex{coreT}, num2))
+    elseif T1 <: Complex && T2 <: Real
+        coreT = promote_type(real(T1), T2)
+        adaptMul(convert(Complex{coreT}, num1), convert(coreT, num2))
+    else
+        adaptMul(promote(num1, num2)...)
+    end
+end
 
 
 function adaptConj(num::T) where {T<:RealOrComplex}

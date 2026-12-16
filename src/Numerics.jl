@@ -85,7 +85,7 @@ function adaptMul(num1::T, num2::T) where {T<:RealOrComplex}
     end
 end
 
-function adaptMul(num1::T, num2::Complex{T}) where {T<:RealOrComplex}
+function adaptMul(num1::T, num2::Complex{T}) where {T<:Real}
     x2, y2 = reim(num2)
     Complex(adaptMul(num1, x2), adaptMul(num1, y2))
 end

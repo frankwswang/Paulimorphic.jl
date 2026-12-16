@@ -67,8 +67,29 @@ function adaptAdd(num1::T, num2::T) where {T<:RealOrComplex}
         num1 + num2
     end
 end
+#> This protects the signed zeros of the imaginary part, but the real part.
+function adaptAdd(num1::T, num2::Complex{T}) where {T<:Real}
+    x2, y2 = reim(num2)
+    Complex(adaptAdd(num1, x2), y2)
+end
 
-adaptAdd(num1::RealOrComplex, num2::RealOrComplex) = adaptAdd(promote(num1, num2)...)
+function adaptAdd(num1::Complex{T}, num2::T) where {T<:Real}
+    x1, y1 = reim(num1)
+    Complex(adaptAdd(x1, num2), y1)
+end
+
+function adaptAdd(num1::RealOrComplex, num2::RealOrComplex)
+    T1, T2 = typeof(num1), typeof(num2)
+    if T1 <: Real && T2 <: Complex
+        coreT = promote_type(T1, real(T2))
+        adaptAdd(convert(coreT, num1), convert(Complex{coreT}, num2))
+    elseif T1 <: Complex && T2 <: Real
+        coreT = promote_type(real(T1), T2)
+        adaptAdd(convert(Complex{coreT}, num1), convert(coreT, num2))
+    else
+        adaptAdd(promote(num1, num2)...)
+    end
+end
 
 
 function adaptMul(num1::T, num2::T) where {T<:RealOrComplex}

@@ -4,49 +4,139 @@ using Paulimorphic: adaptAdd, adaptMul, adaptConj, adaptNeg, condNeg, toBitIntDa
 using Paulimorphic: checkNeg, checkConj, absorbResidue
 
 @testset "Numerics.jl" begin
-    @testset "adaptAdd / adaptMul / adaptConj / adaptNeg" begin
-        #> Fixed-width signed integers (real, or as complex components) throw on overflow
-        @test adaptAdd(typemax(Int) - 1, 1) === typemax(Int)
-        @test_throws OverflowError adaptAdd(typemax(Int), 1)
-        @test_throws OverflowError adaptAdd(Int8(100), Int8(100))
-        @test adaptAdd(Complex(1, 2), Complex(3, 4)) === Complex(4, 6)
-        @test_throws OverflowError adaptAdd(Complex(0, typemax(Int)), Complex(0, 1))
-        @test adaptMul(2^31, 2^31) === 2^62
-        @test_throws OverflowError adaptMul(2^32, 2^32)
-        @test adaptMul(Complex(1, 2), Complex(3, 4)) === Complex(-5, 10)
-        @test_throws OverflowError adaptMul(Complex(2^32, 0), Complex(0, 2^32))
-        @test_throws OverflowError adaptMul(Complex(typemin(Int), 0), Complex(-1, 0))
-        @test adaptConj(Complex(1, 2)) === Complex(1, -2)
-        @test_throws OverflowError adaptConj(Complex(0, typemin(Int)))
-        @test_throws OverflowError adaptConj(Complex(Int8(0), typemin(Int8)))
-        @test adaptNeg(5) === -5 && adaptNeg(typemin(Int) + 1) === typemax(Int)
-        @test_throws OverflowError adaptNeg(typemin(Int))
-        @test_throws OverflowError adaptNeg(typemin(Int8))
-        @test adaptNeg(Complex(1, -2)) === Complex(-1, 2)
-        @test adaptNeg(Complex(typemax(Int), typemin(Int) + 1)) === 
-              Complex(typemin(Int) + 1, typemax(Int))
-        @test_throws OverflowError adaptNeg(Complex(typemin(Int), 0))
-        @test_throws OverflowError adaptNeg(Complex(Int8(0), typemin(Int8)))
+    @testset "`adaptAdd` and `adaptMul`" begin
+        function agrees(f, op, a, b)
+            actual, expected = f(a, b), op(a, b)
+            typeof(actual) === typeof(expected) && isequal(actual, expected)
+        end
 
-        #> Operands of different types are promoted first: an overflow is detected in the 
-        #> promoted type, and a narrower result is left to the caller's conversion
-        @test adaptMul(Int8(100), 2) === 200
-        @test adaptMul(Complex(Int8(1), Int8(2)), 3) === Complex(3, 6)
-        @test_throws OverflowError adaptMul(Int8(2), 2^62)
-        @test adaptMul(2.0, 3) === 6.0
+        # One assertion per ordered pair and operation. Keep the component types intact.
+        function four_forms(f, op, a, b)
+            z, w = complex(a, one(a)), complex(b, b)
+            agrees(f, op, a, b) && agrees(f, op, a, w) &&
+            agrees(f, op, z, b) && agrees(f, op, z, w)
+        end
 
-        #> Every other type keeps its own arithmetic (plain IEEE operations for floats)
-        @test adaptAdd(1.0, 2.0) === 3.0 && adaptMul(1.5, 2.0) === 3.0
-        @test adaptAdd(1e308, 1e308) === Inf
-        @test adaptConj(1.0 + 2.0im) === 1.0 - 2.0im
-        @test adaptNeg(1.5) === -1.5 && adaptNeg(0.0) === -0.0 #> Signed zero kept
-        @test adaptNeg(1.0 + 2.0im) === -1.0 - 2.0im
-        @test adaptMul(1//2, 2//3) === 1//3
-        @test adaptNeg(1//2) === -1//2
-        @test adaptNeg(Complex(1//2, -1//3)) === Complex(-1//2, 1//3)
-        @test adaptAdd(big(typemax(Int)), big(1)) == big(typemax(Int)) + 1
-        @test adaptNeg(big(typemin(Int))) == -big(typemin(Int))
+        @testset "Agreement with Base" begin
+            ints = (false, true, Int8(2), Int16(3), Int32(4), Int64(5), Int128(6),
+                    UInt8(2), UInt16(3), UInt32(4), UInt64(5), UInt128(6))
+            for a in ints, b in ints
+                @test four_forms(adaptAdd, +, a, b)
+                @test four_forms(adaptMul, *, a, b)
+            end
 
+            for T in (Float16, Float32, Float64, BigFloat)
+                vals = (false, -one(T), -zero(T), zero(T), one(T), T(-Inf), T(Inf), T(NaN))
+                for a in vals, b in vals
+                    @test four_forms(adaptAdd, +, a, b)
+                    @test four_forms(adaptMul, *, a, b)
+                end
+
+                # Real scaling and complex multiplication have different NaN behavior.
+                r = one(T)
+                z = complex(zero(T), T(-Inf))
+                @test agrees(adaptMul, *, r, z) && agrees(adaptMul, *, complex(r), z)
+                w = complex(r, -zero(T))
+                @test agrees(adaptAdd, +, r, w) && agrees(adaptAdd, +, complex(r), w)
+            end
+
+            setrounding(BigFloat, RoundNearest) do
+                setprecision(BigFloat, 16) do
+                    # Premature conversion of 65537 to BigFloat loses its low bit.
+                    x, y = BigFloat(-65536), BigInt(65537)
+                    for (a, b) in ((x, y), (y, x), (BigFloat(3), y), (1//3, 2//5),
+                                (1//3, 0.5), (-0.0f0, 0.0), (Int8(-3), Float32(0.25)))
+                        @test four_forms(adaptAdd, +, a, b)
+                        @test four_forms(adaptMul, *, a, b)
+                    end
+                end
+            end
+        end
+
+        @testset "Signed boundaries for $T" for T in (Int8, Int16, Int32, Int64, Int128)
+            lo, hi = typemin(T), typemax(T)
+            o, t, z = one(T), T(2), zero(T)
+            @test adaptAdd(hi - o, o) === hi && adaptAdd(lo + o, -o) === lo
+            @test adaptMul(hi, o) === hi && adaptMul(lo, o) === lo
+
+            @test_throws OverflowError adaptAdd(hi, o)
+            @test_throws OverflowError adaptAdd(lo, -o)
+            @test_throws OverflowError adaptAdd(hi, complex(o))
+            @test_throws OverflowError adaptAdd(complex(hi), true)
+            @test_throws OverflowError adaptAdd(complex(z, lo), complex(z, -o))
+
+            @test_throws OverflowError adaptMul(hi, t)
+            @test_throws OverflowError adaptMul(lo, -o)
+            @test_throws OverflowError adaptMul(t, complex(z, hi))
+            @test_throws OverflowError adaptMul(complex(hi), t)
+            @test_throws OverflowError adaptMul(complex(z, lo), im)
+            # All four products fit. Only the final subtraction or addition overflows.
+            @test_throws OverflowError adaptMul(complex(hi, o), complex(o, -o))
+            @test_throws OverflowError adaptMul(complex(hi, o), complex(o, o))
+        end
+
+        @testset "Promotion and intermediate overflow" begin
+            h, u = typemax(Int16), UInt8(2)
+            @test_throws OverflowError adaptAdd(h, u)
+            @test_throws OverflowError adaptAdd(complex(u), complex(h))
+            @test_throws OverflowError adaptMul(u, h)
+            @test_throws OverflowError adaptMul(complex(h), complex(u))
+            @test agrees(adaptAdd, +, typemax(UInt8), Int8(1))
+            @test agrees(adaptMul, *, typemax(UInt8), Int8(2))
+
+            # The real subtraction combines Int8(-128) and true.
+            a = Complex{Union{Int8, Bool}}(typemin(Int8), true)
+            @test_throws OverflowError adaptMul(a, complex(true, true))
+
+            # (16 + i)(8 + i) = 127 + 24i, but the intermediate 128 overflows Int8.
+            @test_throws OverflowError adaptMul(Complex{Int8}(16, 1), Complex{Int8}(8, 1))
+        end
+    end
+
+    @testset "adaptNeg and adaptConj" begin
+        function agrees(f, op, x)
+            actual, expected = f(x), op(x)
+            typeof(actual) === typeof(expected) && isequal(actual, expected)
+        end
+        both(x) = agrees(adaptNeg, -, x) && agrees(adaptConj, conj, x)
+
+        @testset "Signed boundaries for $T" for T in (Int8, Int16, Int32, Int64, Int128)
+            lo, hi, u = typemin(T), typemax(T), one(T)
+            @test both(hi) && both(complex(hi, -hi))
+            @test_throws OverflowError adaptNeg(lo)
+            @test_throws OverflowError adaptNeg(complex(lo, u))
+            @test_throws OverflowError adaptNeg(complex(u, lo))
+
+            # Conjugation negates only the imaginary part.
+            @test adaptConj(lo) === lo && adaptConj(complex(lo, u)) === complex(lo, -u)
+            @test_throws OverflowError adaptConj(complex(u, lo))
+        end
+
+        @testset "Agreement with Base" begin
+            for T in (UInt8, UInt16, UInt32, UInt64, UInt128)
+                @test both(one(T)) && both(complex(typemax(T), one(T)))
+            end
+            for T in (Float16, Float32, Float64, BigFloat)
+                xs = (zero(T), -zero(T), T(Inf), T(-Inf), T(NaN), T(-1.5))
+                @test all(both, xs)
+                @test all(both(complex(x, y)) for x in xs, y in xs)
+            end
+            @test both(false) && both(true) && both(im) && both(complex(true, true))
+            @test both(big(2)^130) && both(complex(big(3), big(-5)))
+            @test both(1//3) && both(complex(1//3, -2//5))
+            @test_throws OverflowError adaptNeg(typemin(Int8) // Int8(1))
+        end
+
+        @testset "Mixed Boolean and signed components" begin
+            Z = Complex{Union{Bool, Int8}}
+            lo = typemin(Int8)
+            @test_throws OverflowError adaptNeg(Z(lo, true))
+            @test agrees(adaptConj, conj, Z(lo, true))
+            @test_throws OverflowError adaptConj(Z(false, lo))
+        end
+    end
+
+    @testset "`adaptAdd` / `adaptMul` / `adaptConj` / `adaptNeg` allocation" begin
         #> `@allocated` is evaluated twice, so that the first one absorbs the compilation.
         #> For the second evaluation, each adaptive operation should be allocation free.
         for x in (3, 1.5, 1//2, Complex(1, 2), 1.0 + 2.0im, Complex(1//2, -1//3))

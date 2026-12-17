@@ -53,80 +53,74 @@ toBitIntData(Int, rng, objName)
 
 #> Adaptive overflow-check arithmetics for numeric types based on fixed-width signed 
 #> integers. Every other type falls back to `+`, `*`, `conj`, and `-` (so floating-point 
-#> arithmetic remains unchanged). Different numeric types are first promoted before the 
-#> operation, where an overflow can be automatically detected via type conversion, followed 
-#> by an `InexactError` throw.
-function adaptAdd(num1::T, num2::T) where {T<:RealOrComplex}
-    if T <: BitSInteger
+#> arithmetic remains unchanged).
+"""
+    adaptAdd(num1::RealOrComplex, num2::RealOrComplex)
+
+Return `num1 + num2` with adaptive overflow checks on operands with supported types, 
+including `Complex{T}` instances where `T` can be checked. When the overflow checking is 
+not available, this function falls back to directly calling `Base.:+`.
+"""
+function adaptAdd(num1::T1, num2::T2) where {T1<:RealOrComplex, T2<:RealOrComplex}
+    if T1 <: MachineInteger && T2 <: MachineInteger && promote_type(T1, T2) <: BitSInteger
         Base.Checked.checked_add(num1, num2)
-    elseif T <: ComplexBitSInteger
-        x = adaptAdd(real(num1), real(num2))
-        y = adaptAdd(imag(num1), imag(num2))
-        Complex(x, y)
     else
         num1 + num2
     end
 end
-#> This protects the signed zeros of the imaginary part, but the real part.
-function adaptAdd(num1::T, num2::Complex{T}) where {T<:Real}
-    x2, y2 = reim(num2)
-    Complex(adaptAdd(num1, x2), y2)
+#>> Complex-complex addition
+function adaptAdd(num1::Complex, num2::Complex)
+    rPart = adaptAdd(real(num1), real(num2))
+    iPart = adaptAdd(imag(num1), imag(num2))
+    Complex(rPart, iPart)
 end
-
-function adaptAdd(num1::Complex{T}, num2::T) where {T<:Real}
-    x1, y1 = reim(num1)
-    Complex(adaptAdd(x1, num2), y1)
+#>> Real-complex addition
+function adaptAdd(num1::Real, num2::Complex)
+    Complex(adaptAdd(num1, real(num2)), imag(num2))
 end
-
-function adaptAdd(num1::RealOrComplex, num2::RealOrComplex)
-    T1, T2 = typeof(num1), typeof(num2)
-    if T1 <: Real && T2 <: Complex
-        coreT = promote_type(T1, real(T2))
-        adaptAdd(convert(coreT, num1), convert(Complex{coreT}, num2))
-    elseif T1 <: Complex && T2 <: Real
-        coreT = promote_type(real(T1), T2)
-        adaptAdd(convert(Complex{coreT}, num1), convert(coreT, num2))
-    else
-        adaptAdd(promote(num1, num2)...)
-    end
+#>> Complex-real addition
+function adaptAdd(num1::Complex, num2::Real)
+    Complex(adaptAdd(num2, real(num1)), imag(num1))
 end
 
 
-function adaptMul(num1::T, num2::T) where {T<:RealOrComplex}
-    if T <: BitSInteger
+"""
+    adaptAdd(num1::RealOrComplex, num2::RealOrComplex)
+
+Return `num1 * num2` with adaptive overflow checks on operands with supported types, 
+including `Complex{T}` instances where `T` can be checked. When the overflow checking is 
+not available, this function falls back to directly calling `Base.:*`.
+"""
+function adaptMul(num1::T1, num2::T2) where {T1<:RealOrComplex, T2<:RealOrComplex}
+    if T1 <: MachineInteger && T2 <: MachineInteger && promote_type(T1, T2) <: BitSInteger
         Base.Checked.checked_mul(num1, num2)
-    elseif T <: ComplexBitSInteger
-        x1, y1 = reim(num1)
-        x2, y2 = reim(num2)
-        x = Base.Checked.checked_sub(adaptMul(x1, x2), adaptMul(y1, y2))
-        y = adaptAdd(adaptMul(x1, y2), adaptMul(y1, x2))
-        Complex(x, y)
     else
         num1 * num2
     end
 end
+#>> Complex-complex machine-integer multiplication
+function adaptMul(num1::Complex{<:MachineInteger}, num2::Complex{<:MachineInteger})
+    x1, y1 = reim(num1)
+    x2, y2 = reim(num2)
+    x12, y12 = adaptMul(x1, x2), adaptMul(y1, y2)
 
-function adaptMul(num1::T, num2::Complex{T}) where {T<:Real}
+    x = if promote_type(typeof(x12), typeof(y12)) <: BitSInteger
+        Base.Checked.checked_sub(x12, y12)
+    else
+        x12 - y12
+    end
+    y = adaptAdd(adaptMul(x1, y2), adaptMul(y1, x2))
+
+    Complex(x, y)
+end
+#>> Real-complex machine-integer multiplication
+function adaptMul(num1::MachineInteger, num2::Complex{<:MachineInteger})
     x2, y2 = reim(num2)
     Complex(adaptMul(num1, x2), adaptMul(num1, y2))
 end
-
-function adaptMul(num1::Complex{T}, num2::T) where {T<:Real}
-    x1, y1 = reim(num1)
-    Complex(adaptMul(x1, num2), adaptMul(y1, num2))
-end
-
-function adaptMul(num1::RealOrComplex, num2::RealOrComplex)
-    T1, T2 = typeof(num1), typeof(num2)
-    if T1 <: Real && T2 <: Complex
-        coreT = promote_type(T1, real(T2))
-        adaptMul(convert(coreT, num1), convert(Complex{coreT}, num2))
-    elseif T1 <: Complex && T2 <: Real
-        coreT = promote_type(real(T1), T2)
-        adaptMul(convert(Complex{coreT}, num1), convert(coreT, num2))
-    else
-        adaptMul(promote(num1, num2)...)
-    end
+#>> Complex-real machine-integer multiplication
+function adaptMul(num1::Complex{<:MachineInteger}, num2::MachineInteger)
+    adaptMul(num2, num1)
 end
 
 

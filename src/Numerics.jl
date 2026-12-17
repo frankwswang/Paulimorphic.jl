@@ -124,22 +124,37 @@ function adaptMul(num1::ComplexBitTInteger, num2::BitTInteger)
 end
 
 
-function adaptConj(num::T) where {T<:RealOrComplex}
-    if T <: ComplexBitSInteger
-        Complex(real(num), adaptNeg( imag(num) ))
-    else
-        conj(num)
+"""
+    adaptNeg(num::RealOrComplex)
+
+Return `-num` with adaptive overflow checking. For `num::T` with `T<:BitSInteger`, this 
+function throws `OverflowError` if `num==typemin(T)`; for `$ComplexBitTInteger`, 
+it applies the same check independently to the real and imaginary parts of `num`; otherwise 
+it falls back to `Base.:-`.
+"""
+function adaptNeg(num::T) where {T<:RealOrComplex}
+    if T <: BitSInteger
+        Base.Checked.checked_neg(num)
+    elseif T <: ComplexBitTInteger
+        Complex(adaptNeg( real(num) ), adaptNeg( imag(num) ))
+    else #>> Fallback for general real and complex negation
+        -num
     end
 end
 
 
-function adaptNeg(num::T) where {T<:RealOrComplex}
-    if T <: BitSInteger
-        Base.Checked.checked_neg(num)
-    elseif T <: ComplexBitSInteger
-        Complex(adaptNeg( real(num) ), adaptNeg( imag(num) ))
+"""
+    adaptConj(num::RealOrComplex)
+
+Return `conj(num)` with adaptive overflow checking. For `$ComplexBitTInteger`, this 
+function throws `OverflowError` if the imaginary part of `num` is of type `T<:BitSInteger` 
+and equals `typemin(T)`; otherwise it falls back to `Base.conj`.
+"""
+function adaptConj(num::T) where {T<:RealOrComplex}
+    if T <: ComplexBitTInteger
+        Complex(real(num), adaptNeg( imag(num) ))
     else
-        -num
+        conj(num)
     end
 end
 

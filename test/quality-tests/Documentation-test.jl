@@ -96,7 +96,9 @@ end
     exempt = [Paulimorphic.getFrustrationInfoCore!, Paulimorphic.pasteBits!, 
               Paulimorphic.shiftBits!, Paulimorphic.stampBits!, Paulimorphic.genMemory, 
               Paulimorphic.PauliTermDict, Paulimorphic.compareBits, 
-              Paulimorphic.toBitIntData, Paulimorphic.traverseMatrixEntries]
+              Paulimorphic.toBitIntData, Paulimorphic.traverseMatrixEntries, 
+              Paulimorphic.adaptAdd, Paulimorphic.adaptMul, Paulimorphic.adaptNeg, 
+              Paulimorphic.adaptConj]
     @test checkHiddenAPI(Paulimorphic, exempt)
 end
 

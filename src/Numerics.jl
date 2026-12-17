@@ -62,7 +62,7 @@ including `Complex{T}` instances where `T` can be checked. When the overflow che
 not available, this function falls back to directly calling `Base.:+`.
 """
 function adaptAdd(num1::T1, num2::T2) where {T1<:RealOrComplex, T2<:RealOrComplex}
-    if T1 <: MachineInteger && T2 <: MachineInteger && promote_type(T1, T2) <: BitSInteger
+    if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
         Base.Checked.checked_add(num1, num2)
     else
         num1 + num2
@@ -92,14 +92,14 @@ including `Complex{T}` instances where `T` can be checked. When the overflow che
 not available, this function falls back to directly calling `Base.:*`.
 """
 function adaptMul(num1::T1, num2::T2) where {T1<:RealOrComplex, T2<:RealOrComplex}
-    if T1 <: MachineInteger && T2 <: MachineInteger && promote_type(T1, T2) <: BitSInteger
+    if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
         Base.Checked.checked_mul(num1, num2)
     else
         num1 * num2
     end
 end
 #>> Complex-complex machine-integer multiplication
-function adaptMul(num1::Complex{<:MachineInteger}, num2::Complex{<:MachineInteger})
+function adaptMul(num1::ComplexBitTInteger, num2::ComplexBitTInteger)
     x1, y1 = reim(num1)
     x2, y2 = reim(num2)
     x12, y12 = adaptMul(x1, x2), adaptMul(y1, y2)
@@ -114,12 +114,12 @@ function adaptMul(num1::Complex{<:MachineInteger}, num2::Complex{<:MachineIntege
     Complex(x, y)
 end
 #>> Real-complex machine-integer multiplication
-function adaptMul(num1::MachineInteger, num2::Complex{<:MachineInteger})
+function adaptMul(num1::BitTInteger, num2::ComplexBitTInteger)
     x2, y2 = reim(num2)
     Complex(adaptMul(num1, x2), adaptMul(num1, y2))
 end
 #>> Complex-real machine-integer multiplication
-function adaptMul(num1::Complex{<:MachineInteger}, num2::MachineInteger)
+function adaptMul(num1::ComplexBitTInteger, num2::BitTInteger)
     adaptMul(num2, num1)
 end
 

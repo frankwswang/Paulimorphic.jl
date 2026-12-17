@@ -32,6 +32,8 @@ const BitUInteger = Union{UInt8, UInt16, UInt32, UInt64, UInt128}
 
 const BitSInteger = Union{Int8, Int16, Int32, Int64, Int128}
 
+const BitTInteger = Union{BitSInteger, BitUInteger, Bool} #> Bit-type integer
+
 const SameTypePair{T} = Pair{T, T}
 
 const MissingOr{T} = Union{Missing, T}
@@ -45,6 +47,7 @@ const Interface = Union{AbstractCallable, Module}
 
 #> Necessary to avoid reconstruction of `Complex{<:BitSInteger}` on every runtime evaluation
 const ComplexBitSInteger{T<:BitSInteger} = Complex{T}
+const ComplexBitTInteger{T<:BitTInteger} = Complex{T}
 
 #> Pre-declared functions for forward referencing in docstrings <#
 function toAdjoint end #> From Operations.jl

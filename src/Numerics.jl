@@ -224,7 +224,7 @@ end
 function checkEqual(num1::AbstractFloat, num2::Rational)
     if num2 isa Rational{Bool} #> Widen `0//1`, `1//1` or `1//0` exactly
         checkEqual(num1, Rational{Int}(num2))
-    elseif num1 isa BigFloat
+    elseif num1 isa BigFloat || num2 isa Rational{BigInt}
         (iszero∘cmp)(num1, num2)
     else
         num1 == num2

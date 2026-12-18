@@ -286,21 +286,35 @@ end
 function checkNeg(num1::Real, num2::Complex)
     isreal(num2) && checkNeg(num1, real(num2))
 end
-function checkNeg(num1::Complex, num2::Real)
-    checkNeg(num2, num1)
+checkNeg(num1::Complex, num2::Real) = checkNeg(num2, num1)
+
+
+"""
+    checkConj(num1::RealOrComplex, num2::RealOrComplex) -> Bool
+
+Return `true` if `num1` and `num2` are conjugates of each other. Their real parts must be 
+equal and their imaginary parts must be opposites under `checkNeg`.
+"""
+function checkConj(num1::Complex{T}, num2::Complex{T}) where {T<:BitTInteger}
+    same = real(num1) == real(num2)
+    if isconcretetype(T) # Eager evaluation only when sharing machine-integer components
+        same &  checkNeg(imag(num1), imag(num2))
+    else
+        same && checkNeg(imag(num1), imag(num2))
+    end
 end
 
-
-#> Value-based check of `num1 == conj(num2)` where component-wise negation `-(x)` operation 
-#> is avoided when possible to avoid edge cases like `-0xff === 0x01` (where the latter is 
-#> the additive inverse of the former only when they are passed to `Base.:+`).
-checkConj(num1::Real, num2::Real) = (num1 == num2)
-
-function checkConj(num1::RealOrComplex, num2::RealOrComplex)
-    re1, im1 = reim(num1)
-    re2, im2 = reim(num2)
-    re1 == re2 && checkNeg(im1, im2)
+function checkConj(num1::Complex, num2::Complex)
+    checkEqual(real(num1), real(num2)) && checkNeg(imag(num1), imag(num2))
 end
+
+function checkConj(num1::Real, num2::Complex)
+    isreal(num2) && checkEqual(num1, real(num2))
+end
+
+checkConj(num1::Complex, num2::Real) = checkConj(num2, num1)
+
+checkConj(num1::Real, num2::Real) = checkEqual(num1, num2)
 
 
 #>-- Reference(s) --<#

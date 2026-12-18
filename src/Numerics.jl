@@ -187,9 +187,21 @@ end
 """
     checkEqual(num1::Real, num2::Real) -> Bool
 
-Return `true` if the `num1` and `num2` are numerically equal, i.e., `num1 == num2`. For 
-comparisons between a `BigFloat` and a `Rational`, preserve the stored precision of the 
-floating-point operand even when the working precision is lower.
+Return `true` if `num1` and `num2` are numerically equal. Signed zeros compare equal, 
+and NaNs compare unequal. For comparisons between a `BigFloat` and a `Rational`, preserve 
+the stored precision of the floating-point operand even when the working precision is lower.
+
+# Examples
+```jldoctest
+julia> let x=BigFloat(1025; precision=64)
+           setprecision(BigFloat, 8) do
+               bl1 =  (x == 1024//1) && !checkEqual(x, 1024//1)
+               bl2 = !(x == 1025//1) &&  checkEqual(x, 1025//1)
+               bl1 && bl2
+           end
+       end
+true
+```
 """
 function checkEqual(num1::BigFloat, num2::Rational{<:Union{BitSInteger, BitUInteger}})
     n, d = numerator(num2), denominator(num2)
@@ -198,7 +210,7 @@ function checkEqual(num1::BigFloat, num2::Rational{<:Union{BitSInteger, BitUInte
     iszero(d) && (return ( isinf(num1) && signbit(num1) == signbit(n) ))
 
     if ispow2(d) #> Exploit the binary representation of a finite floating-point number
-        k = (UInt8∘trailing_zeros)(d) #> `2^k == d`; `0 <= k <= 128`
+        k = (UInt8∘trailing_zeros)(d) #> `2^k == d` where `1 <= k <= 127`
         if precision(num1) <= precision(BigFloat) #> Check `num1 * 2^k == n`
             ldexp(num1, k) == n
         else
@@ -210,7 +222,7 @@ function checkEqual(num1::BigFloat, num2::Rational{<:Union{BitSInteger, BitUInte
 end
 
 function checkEqual(num1::AbstractFloat, num2::Rational)
-    if num2 isa Rational{Bool} #> Widen 0//1, 1//1 or 1//0 exactly
+    if num2 isa Rational{Bool} #> Widen `0//1`, `1//1` or `1//0` exactly
         checkEqual(num1, Rational{Int}(num2))
     elseif num1 isa BigFloat
         (iszero∘cmp)(num1, num2)
@@ -242,7 +254,7 @@ function checkNeg(num1::T1, num2::T2) where {T1<:Real, T2<:Real}
     end
 end
 
-function checkNeg(num1::T1, num2::T2) where {T1<:Integer, T2<:Integer}
+function checkNeg(num1::Integer, num2::Integer)
     sign1, sign2 = signbit(num1), signbit(num2)
     if sign1 == sign2
         iszero(num1) & iszero(num2)
@@ -270,8 +282,6 @@ function checkNeg(num1::AbstractFloat, num2::Union{AbstractFloat, Integer, Ratio
 
     checkEqual(num1Flipped, num2)
 end
-
-checkNeg(num1::AbstractFloat, num2::Rational{Bool}) = checkNeg(num1, Rational{Int}(num2))
 
 checkNeg(num1::Union{Integer, Rational}, num2::AbstractFloat) = checkNeg(num2, num1)
 

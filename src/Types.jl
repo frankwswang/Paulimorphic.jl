@@ -22,6 +22,8 @@ Hence, `Bool`, `Unsigned`, and `Rational{<:Unsigned}` are excluded.
 """
 const SignedReal = Union{AbstractFloat, Signed, Rational{<:Signed}}
 
+const IntegerOrRational{T<:Integer} = Union{T, Rational{T}}
+
 const RealOrComplex{RN<:Real} = Union{RN, Complex{RN}}
 
 const SRealOrComplex{SR<:SignedReal} = Union{SR, Complex{SR}}

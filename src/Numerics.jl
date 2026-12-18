@@ -184,31 +184,73 @@ function condNeg(num::BitUInteger, flag::Bool)
 end
 
 
-#> Value-based check of `num1 == -num2` where negation `-(x)` operation is avoided when 
-#> possible to avoid edge cases like `-0xff === 0x01` (where the latter is the additive 
-#> inverse of the former only when they are passed to `Base.:+`).
-function checkNeg(num1::T, num2::T) where {T<:Real}
-    if T <: Union{BitSInteger, BitUInteger}
-        #> Two integers are opposite numbers iff they add up to zero without an overflow
-        total, hasOverflow = Base.Checked.add_with_overflow(num1, num2)
-        !hasOverflow & iszero(total)
-    elseif T <: Rational
-        #> A `Rational` is stored in lowest terms with a non-negative denominator
-        denominator(num1) == denominator(num2) && 
-        checkNeg(numerator(num1), numerator(num2))
-    else
+"""
+    checkNeg(x::RealOrComplex, y::RealOrComplex) -> Bool
+
+Return `true` if `num1` and `num2` are opposites, component by component.
+"""
+function checkNeg(num1::T1, num2::T2) where {T1<:Real, T2<:Real}
+    if T1 <: IntegerOrRational && T2 <: IntegerOrRational
+        #> `Rational` instances always have unique representations
+        denominator(num1) == denominator(num2) && checkNeg(numerator(num1), numerator(num2))
+    elseif T1 === T2
         num1 == -num2
+    else
+        a, b = promote(num1, num2)
+        a == num1 && b == num2 && checkNeg(a, b)
     end
 end
 
-checkNeg(num1::T, num2::T) where {T<:Complex} = 
-checkNeg(real(num1), real(num2)) && checkNeg(imag(num1), imag(num2))
+function checkNeg(num1::T1, num2::T2) where {T1<:Integer, T2<:Integer}
+    if T1 === T2 && T1 <: BitTInteger
+        total, overflow = Base.Checked.add_with_overflow(num1, num2)
+        !overflow & iszero(total)
+    else
+        sign1, sign2 = signbit(num1), signbit(num2)
+        if sign1 == sign2
+            iszero(num1) & iszero(num2)
+        else
+            n, p = sign1 ? (num1, num2) : (num2, num1)
+            (n isa BitSInteger ? -unsigned(n) : abs(n)) == p
+        end
+    end
+end
 
-#> Numbers of different types are first promoted (potentially leading to rounding for 
-#> floating-point types), which can throw an `InexactError` if either cannot be converted.
-function checkNeg(num1::RealOrComplex, num2::RealOrComplex)
-    pNum1, pNum2 = promote(num1, num2)
-    pNum1 == num1 && pNum2 == num2 && checkNeg(pNum1, pNum2)
+function checkNeg(num1::AbstractFloat, num2::Union{AbstractFloat, Integer, Rational})
+    n1Flip = if num1 isa BigFloat && precision(num1) > precision(BigFloat)
+        setprecision(()->(-num1), BigFloat, precision(num1))
+    else
+        -num1
+    end
+
+    if num1 isa BigFloat && num2 isa Rational
+        (iszero∘cmp)(n1Flip, num2)
+    else
+        n1Flip == num2
+    end
+end
+
+function checkNeg(num1::AbstractFloat, num2::Rational{Bool})
+    checkNeg(num1, Rational{Int}(num2))
+end
+
+function checkNeg(num1::Union{Integer, Rational}, num2::AbstractFloat)
+    checkNeg(num2, num1)
+end
+
+function checkNeg(num1::Complex, num2::Complex)
+    checkNeg(real(num1), real(num2)) && checkNeg(imag(num1), imag(num2))
+end
+#> Eager evaluation can improve performance when real-component comparison is unpredictable
+function checkNeg(num1::ComplexBitTInteger, num2::ComplexBitTInteger)
+    checkNeg(real(num1), real(num2)) & checkNeg(imag(num1), imag(num2))
+end
+
+function checkNeg(num1::Real, num2::Complex)
+    isreal(num2) && checkNeg(num1, real(num2))
+end
+function checkNeg(num1::Complex, num2::Real)
+    checkNeg(num2, num1)
 end
 
 

@@ -165,7 +165,7 @@ end
 Return `adaptNeg(num)` when `flag` is true; otherwise, return `num`.
 """
 function condNeg(num::T, flag::Bool) where {T<:RealOrComplex}
-    if T <: ComplexBitTInteger && isconcretetype(T) && !(T <: Complex{Bool})
+    if T <: ComplexBitTInteger && (isconcretetype∘real)(T) && !(T <: Complex{Bool})
         Complex(condNeg(real(num), flag), condNeg(imag(num), flag))
     else
         flag ? adaptNeg(num) : num

@@ -185,13 +185,54 @@ end
 
 
 """
-    checkNeg(x::RealOrComplex, y::RealOrComplex) -> Bool
+    checkEqual(num1::Real, num2::Real) -> Bool
 
-Return `true` if `num1` and `num2` are opposites, component by component.
+Return `true` if the `num1` and `num2` are numerically equal, i.e., `num1 == num2`. For 
+comparisons between a `BigFloat` and a `Rational`, preserve the stored precision of the 
+floating-point operand even when the working precision is lower.
+"""
+function checkEqual(num1::BigFloat, num2::Rational{<:Union{BitSInteger, BitUInteger}})
+    n, d = numerator(num2), denominator(num2)
+
+     isone(d) && (return ( num1 == n ))
+    iszero(d) && (return ( isinf(num1) && signbit(num1) == signbit(n) ))
+
+    if ispow2(d) #> Exploit the binary representation of a finite floating-point number
+        k = (UInt8∘trailing_zeros)(d) #> `2^k == d`; `0 <= k <= 128`
+        if precision(num1) <= precision(BigFloat) #> Check `num1 * 2^k == n`
+            ldexp(num1, k) == n
+        else
+            setprecision(()->(ldexp(num1, k) == n), BigFloat, precision(num1))
+        end
+    else
+        false
+    end
+end
+
+function checkEqual(num1::AbstractFloat, num2::Rational)
+    if num2 isa Rational{Bool} #> Widen 0//1, 1//1 or 1//0 exactly
+        checkEqual(num1, Rational{Int}(num2))
+    elseif num1 isa BigFloat
+        (iszero∘cmp)(num1, num2)
+    else
+        num1 == num2
+    end
+end
+
+checkEqual(q::Rational, num1::AbstractFloat) = checkEqual(num1, q)
+
+checkEqual(num1::Real, num2::Real) = (num1 == num2)
+
+
+"""
+    checkNeg(num1::RealOrComplex, num2::RealOrComplex) -> Bool
+
+Return `true` if `num1` and `num2` are opposites, component by component. Reject sums (out 
+of `num1` and `num2`) that are zero only because of fixed-width integer wraparound.
 """
 function checkNeg(num1::T1, num2::T2) where {T1<:Real, T2<:Real}
     if T1 <: IntegerOrRational && T2 <: IntegerOrRational
-        #> `Rational` instances always have unique representations
+        #> `Rational` instances always have unique reduced representations
         denominator(num1) == denominator(num2) && checkNeg(numerator(num1), numerator(num2))
     elseif T1 === T2
         num1 == -num2
@@ -202,46 +243,42 @@ function checkNeg(num1::T1, num2::T2) where {T1<:Real, T2<:Real}
 end
 
 function checkNeg(num1::T1, num2::T2) where {T1<:Integer, T2<:Integer}
-    if T1 === T2 && T1 <: BitTInteger
-        total, overflow = Base.Checked.add_with_overflow(num1, num2)
-        !overflow & iszero(total)
+    sign1, sign2 = signbit(num1), signbit(num2)
+    if sign1 == sign2
+        iszero(num1) & iszero(num2)
     else
-        sign1, sign2 = signbit(num1), signbit(num2)
-        if sign1 == sign2
-            iszero(num1) & iszero(num2)
-        else
-            n, p = sign1 ? (num1, num2) : (num2, num1)
-            (n isa BitSInteger ? -unsigned(n) : abs(n)) == p
-        end
+        n, p = sign1 ? (num1, num2) : (num2, num1)
+        (n isa BitSInteger ? -unsigned(n) : abs(n)) == p
+    end
+end
+
+function checkNeg(num1::T, num2::T) where {T<:BitTInteger}
+    if T <: BitSInteger
+        # The only false zero from signed wraparound comes from both inputs at typemin(T)
+        iszero(num1 + num2) & (num1 != typemin(T))
+    else
+        iszero(num1 | num2)
     end
 end
 
 function checkNeg(num1::AbstractFloat, num2::Union{AbstractFloat, Integer, Rational})
-    n1Flip = if num1 isa BigFloat && precision(num1) > precision(BigFloat)
+    num1Flipped = if num1 isa BigFloat && precision(num1) > precision(BigFloat)
         setprecision(()->(-num1), BigFloat, precision(num1))
     else
         -num1
     end
 
-    if num1 isa BigFloat && num2 isa Rational
-        (iszero∘cmp)(n1Flip, num2)
-    else
-        n1Flip == num2
-    end
+    checkEqual(num1Flipped, num2)
 end
 
-function checkNeg(num1::AbstractFloat, num2::Rational{Bool})
-    checkNeg(num1, Rational{Int}(num2))
-end
+checkNeg(num1::AbstractFloat, num2::Rational{Bool}) = checkNeg(num1, Rational{Int}(num2))
 
-function checkNeg(num1::Union{Integer, Rational}, num2::AbstractFloat)
-    checkNeg(num2, num1)
-end
+checkNeg(num1::Union{Integer, Rational}, num2::AbstractFloat) = checkNeg(num2, num1)
 
 function checkNeg(num1::Complex, num2::Complex)
     checkNeg(real(num1), real(num2)) && checkNeg(imag(num1), imag(num2))
 end
-#> Eager evaluation can improve performance when real-component comparison is unpredictable
+# Eager (rather than short-circuit) evaluation when both component tests are inexpensive
 function checkNeg(num1::ComplexBitTInteger, num2::ComplexBitTInteger)
     checkNeg(real(num1), real(num2)) & checkNeg(imag(num1), imag(num2))
 end

@@ -50,6 +50,41 @@ end
 toBitIntData(rng::UnitRange{<:Integer}, objName::Symbol=:rng) = 
 toBitIntData(Int, rng, objName)
 
+"""
+    canonicalizeNaN(num::T) where {T<:Union{Complex, Real}} -> T
+
+Return `num` with every floating-point NaN component (verified via `isnan`) replaced by a 
+canonical NaN of its own type and leave other components unchanged (including signs of zero 
+and infinities). Specifically, `NaN16`, `NaN32` and `NaN64` are used as the canonical 
+representations of NaN for corresponding IEEE-754 numeric types; for `BigFloat`, 
+`BigFloat(NaN; precision=precision(num))` is constructed; for other `T<:AbstractFloat`, 
+they must support `T(NaN)` as a canonical NaN.
+
+# Examples
+```jldoctest
+julia> canonicalizeNaN(complex(-NaN, -0.0)) === complex(NaN, -0.0)
+true
+```
+"""
+function canonicalizeNaN(num::T) where {T<:Real}
+    (num isa AbstractFloat && isnan(num)) ? T(NaN) : num
+end
+
+function canonicalizeNaN(z::Complex{T}) where {T<:Real}
+    x, y = reim(z)
+    Complex{T}(canonicalizeNaN(x), canonicalizeNaN(y))
+end
+
+function canonicalizeNaN(num::BigFloat)
+    isnan(num) ? BigFloat(NaN; precision=precision(num)) : num
+end
+
+canonicalizeNaN(num::Float16) = ifelse(isnan(num), NaN16::Float16, num)
+
+canonicalizeNaN(num::Float32) = ifelse(isnan(num), NaN32::Float32, num)
+
+canonicalizeNaN(num::Float64) = ifelse(isnan(num), NaN64::Float64, num)
+
 
 """
     applyExactOperands(op, lObj::BigFloat, rObj::$BitTInteger) -> Any
@@ -60,7 +95,7 @@ result and handle overflow. This function adds no overflow checks.
 # Examples
 ```jldoctest
 julia> setprecision(BigFloat, 8) do
-           applyWithExactInteger(+, BigFloat(-256), Int64(257)) == 1
+           applyExactOperands(+, BigFloat(-256), Int64(257)) == 1
        end
 true
 ```
@@ -77,7 +112,8 @@ end
 
 
 """
-    adaptAdd(num1::Union{Complex, Real}, num2::Union{Complex, Real}) -> Union{Complex, Real}
+    adaptAdd(num1::Union{Complex, Real}, num2::Union{Complex, Real}, 
+             canonicalNaN::Bool=true) -> Union{Complex, Real}
 
 Return the sum of `num1` and `num2` with adaptive overflow checking. For inputs that can be 
 promoted to `$BitTInteger` (or `$(Complex{<:BitTInteger})`), this function will throw an 
@@ -99,8 +135,13 @@ Under the assumption that the inputs (e.g., standard numeric types in Julia such
 ) and Julia's default 
 [MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts)), the 
 result of this function is reproducible across hardware platforms for inputs of the same 
-concrete types and stored values. This reproducibility excludes the exact bit patterns of 
-`NaN` results.
+concrete types and stored values. When `canonicalNaN=true`, each NaN component (via 
+`isnan`) of the returned value is canonicalized to have the same be bit patterns hardware 
+platforms as well. When `canonicalNaN=false`, such canonicalization is excluded from 
+the reproducibility guarantee. Subsequent computations that depend on these bit patterns 
+may therefore produce platform-dependent results. For user-defined numeric types, 
+reproducibility of this function additionally depends on their arithmetic and conversion 
+implementations.
 
 # Examples
 ```jldoctest
@@ -115,40 +156,45 @@ ERROR: OverflowError: 127 + 1 overflowed for type Int8
 [...]
 ```
 """
-function adaptAdd(num1::Complex, num2::Complex)
-    rPart = adaptAdd(real(num1), real(num2))
-    iPart = adaptAdd(imag(num1), imag(num2))
-    Complex(rPart, iPart)
+function adaptAdd(num1::Complex, num2::Complex, canonicalNaN::Bool=true)
+    rPart = adaptAdd(real(num1), real(num2), false)
+    iPart = adaptAdd(imag(num1), imag(num2), false)
+    res = Complex(rPart, iPart)
+    canonicalNaN ? canonicalizeNaN(res) : res
 end
 
-function adaptAdd(num1::T1, num2::T2) where {T1<:Real, T2<:Real}
-    if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
+function adaptAdd(num1::T1, num2::T2, canonicalNaN::Bool=true) where {T1<:Real, T2<:Real}
+    res = if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
         Base.Checked.checked_add(num1, num2)
     else
         num1 + num2
     end
+    canonicalNaN ? canonicalizeNaN(res) : res
 end
 
-function adaptAdd(num1::BigFloat, num2::BitTInteger)
-    if iszero(num2)
-        BigFloat(num1)
-    else
-        applyExactOperands(+, num1, num2)
-    end
+function adaptAdd(num1::BigFloat, num2::BitTInteger, canonicalNaN::Bool=true)
+    res = iszero(num2) ? BigFloat(num1) : applyExactOperands(+, num1, num2)
+    canonicalNaN ? canonicalizeNaN(res) : res
 end
 
-adaptAdd(num1::BitTInteger, num2::BigFloat) = adaptAdd(num2, num1)
+adaptAdd(num1::BitTInteger, num2::BigFloat, canonicalNaN::Bool=true) = 
+adaptAdd(num2, num1, canonicalNaN)
 
-adaptAdd(num1::Real, num2::Complex) = Complex(adaptAdd(num1, real(num2)), imag(num2))
+function adaptAdd(num1::Real, num2::Complex, canonicalNaN::Bool=true)
+    res = Complex(adaptAdd(num1, real(num2), false), imag(num2))
+    canonicalNaN ? canonicalizeNaN(res) : res
+end
 
-adaptAdd(num1::Complex, num2::Real) = Complex(adaptAdd(num2, real(num1)), imag(num1))
+adaptAdd(num1::Complex, num2::Real, canonicalNaN::Bool=true) = 
+adaptAdd(num2, num1, canonicalNaN)
 
 
 const CONSTVAR!!strongZeroDocURL = "https://docs.julialang.org/en/v1/manual/mathematical-"*
                                    "operations/#Arithmetic-operations-with-Bool-values"
 
 """
-    adaptMul(num1::Union{Complex, Real}, num2::Union{Complex, Real}) -> Union{Complex, Real}
+    adaptMul(num1::Union{Complex, Real}, num2::Union{Complex, Real}, 
+             canonicalNaN::Bool=true) -> Union{Complex, Real}
 
 Return the product of `num1` and `num2` with adaptive overflow checking. For complex inputs 
 `a + b*im` and `c + d*im`, this function computes `a*c - b*d` and `a*d + b*c` with separate 
@@ -164,9 +210,10 @@ even for `Inf` or `NaN`, following Julia's [strong-zero rule]($CONSTVAR!!strongZ
 For other types of inputs, this function fall backs to calling `*(num1, num2)`.
 
 # Reproducibility
-The guarantees, assumptions and exclusions of [`adaptAdd`](@ref) also apply to this 
+The cross-platform guarantee and assumptions of [`adaptAdd`](@ref) also apply to this 
 function. Each floating-point product, sum and difference in complex multiplication
-rounds separately and no fused multiply-add operations are used.
+rounds separately and no fused multiply-add operations are used. Similarly, 
+`canonicalNaN` determines whether the NaN components in the returned value is canonicalized.
 
 # Examples
 ```jldoctest
@@ -180,50 +227,60 @@ julia> setprecision(BigFloat, 8) do
 julia> (iszero(adaptMul(BigFloat(Inf), false)), isnan(adaptMul(BigFloat(Inf), Int8(0))))
 (true, true)
 
+julia> (adaptMul(adaptMul(0.0, Inf), false), adaptMul(-NaN, false))
+(0.0, -0.0)
+
 julia> adaptMul(Complex{Int8}(13, 3), Complex{Int8}(10, 1)) #> Exact result: `127 + 43im`
 ERROR: OverflowError: 13 * 10 overflowed for type Int8
 [...]
 ```
 """
-function adaptMul(num1::Complex{T1}, num2::Complex{T2}) where {T1<:Real, T2<:Real}
+function adaptMul(num1::Complex{T1}, num2::Complex{T2}, canonicalNaN::Bool=true
+                  ) where {T1<:Real, T2<:Real}
     x1, y1 = reim(num1)
     x2, y2 = reim(num2)
-    x12, y12 = adaptMul(x1, x2), adaptMul(y1, y2)
+    x12, y12 = adaptMul(x1, x2, false), adaptMul(y1, y2, false)
 
     x = if promote_type(typeof(x12), typeof(y12)) <: BitSInteger
         Base.Checked.checked_sub(x12, y12)
     else
         x12 - y12
     end
-    y = adaptAdd(adaptMul(x1, y2), adaptMul(y1, x2))
+    y = adaptAdd(adaptMul(x1, y2, false), adaptMul(y1, x2, false), false)
 
-    Complex(x, y)
+    res = Complex(x, y)
+    canonicalNaN ? canonicalizeNaN(res) : res
 end
 
-function adaptMul(num1::T1, num2::T2) where {T1<:Real, T2<:Real}
-    if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
+function adaptMul(num1::T1, num2::T2, canonicalNaN::Bool=true) where {T1<:Real, T2<:Real}
+    res = if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
         Base.Checked.checked_mul(num1, num2)
     else
         num1 * num2
     end
+    canonicalNaN ? canonicalizeNaN(res) : res
 end
 
-function adaptMul(num1::BigFloat, num2::BitTInteger)
-    if num2 isa Bool #> Impose working-precision rounding for `num2=true`
+function adaptMul(num1::BigFloat, num2::BitTInteger, canonicalNaN::Bool=true)
+    res = if num2 isa Bool #> Impose working-precision rounding for `num2=true`
         BigFloat(num1 * num2)
     else
         applyExactOperands(*, num1, num2)
     end
+    canonicalNaN ? canonicalizeNaN(res) : res
 end
 
-adaptMul(num1::BitTInteger, num2::BigFloat) = adaptMul(num2, num1)
+adaptMul(num1::BitTInteger, num2::BigFloat, canonicalNaN::Bool=true) = 
+adaptMul(num2, num1, canonicalNaN)
 
-function adaptMul(num1::Real, num2::Complex)
+function adaptMul(num1::Real, num2::Complex, canonicalNaN::Bool=true)
     x2, y2 = reim(num2)
-    Complex(adaptMul(num1, x2), adaptMul(num1, y2))
+    res = Complex(adaptMul(num1, x2, false), adaptMul(num1, y2, false))
+    canonicalNaN ? canonicalizeNaN(res) : res
 end
 
-adaptMul(num1::Complex, num2::Real) = adaptMul(num2, num1)
+adaptMul(num1::Complex, num2::Real, canonicalNaN::Bool=true) = 
+adaptMul(num2, num1, canonicalNaN)
 
 
 """

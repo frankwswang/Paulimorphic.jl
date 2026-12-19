@@ -127,10 +127,10 @@ end
 """
     adaptNeg(num::RealOrComplex)
 
-Return `-num` with adaptive overflow checking. For `num::T` with `T<:BitSInteger`, this 
-function throws `OverflowError` if `num==typemin(T)`; for `$ComplexBitTInteger`, 
-it applies the same check independently to the real and imaginary parts of `num`; otherwise 
-it falls back to `Base.:-`.
+Negate `num` with adaptive overflow checking. Specifically, throw `OverflowError` on 
+negating the minimum value of a fixed-width signed integer; for complex numbers made of 
+such integers, each component is checked. For other types of `num` the function fallbacks 
+to calling `-(num)`.
 """
 function adaptNeg(num::T) where {T<:RealOrComplex}
     if T <: BitSInteger
@@ -146,9 +146,9 @@ end
 """
     adaptConj(num::RealOrComplex)
 
-Return `conj(num)` with adaptive overflow checking. For `$ComplexBitTInteger`, this 
-function throws `OverflowError` if the imaginary part of `num` is of type `T<:BitSInteger` 
-and equals `typemin(T)`; otherwise it falls back to `Base.conj`.
+Return the conjugate of `num`. For complex bit-type integers, keep the real part and apply 
+`adaptNeg` only to the imaginary part; for other types of inputs, this function falls back 
+to calling `conj(num)`.
 """
 function adaptConj(num::T) where {T<:RealOrComplex}
     if T <: ComplexBitTInteger
@@ -162,7 +162,7 @@ end
 """
     condNeg(num::RealOrComplex, flag::Bool)
 
-Return `adaptNeg(num)` when `flag` is true; otherwise, return `num`.
+Call `adaptNeg(num)` when `flag` is `true`; otherwise, return `num`.
 """
 function condNeg(num::T, flag::Bool) where {T<:RealOrComplex}
     if T <: ComplexBitTInteger && (isconcretetype∘real)(T) && !(T <: Complex{Bool})

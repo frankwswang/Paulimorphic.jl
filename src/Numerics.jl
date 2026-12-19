@@ -227,7 +227,7 @@ adaptMul(num1::Complex, num2::Real) = adaptMul(num2, num1)
 
 
 """
-    adaptNeg(num::RealOrComplex)
+    adaptNeg(num::Union{Complex, Real}) -> Union{Complex, Real}
 
 Negate `num` with adaptive overflow checking. Specifically, throw `OverflowError` on 
 negating the minimum value of a fixed-width signed integer; for complex numbers made of 
@@ -246,11 +246,11 @@ end
 
 
 """
-    adaptConj(num::RealOrComplex)
+    adaptConj(num::Union{Complex, Real}) -> Union{Complex, Real}
 
 Return the conjugate of `num`. For complex bit-type integers, keep the real part and apply 
-`adaptNeg` only to the imaginary part; for other types of inputs, this function falls back 
-to calling `conj(num)`.
+[`adaptNeg`](@ref) only to the imaginary part; for other types of inputs, this function 
+falls back to calling `conj(num)`.
 """
 function adaptConj(num::T) where {T<:RealOrComplex}
     if T <: ComplexBitTInteger
@@ -262,9 +262,9 @@ end
 
 
 """
-    condNeg(num::RealOrComplex, flag::Bool)
+    condNeg(num::Union{Complex, Real}, flag::Bool) -> Union{Complex, Real}
 
-Call `adaptNeg(num)` when `flag` is `true`; otherwise, return `num`.
+Call `[adaptNeg(num)](@ref `adaptNeg`)` when `flag` is `true`; otherwise, return `num`.
 """
 function condNeg(num::T, flag::Bool) where {T<:RealOrComplex}
     if T <: ComplexBitTInteger && (isconcretetype∘real)(T) && !(T <: Complex{Bool})
@@ -296,11 +296,13 @@ two signed zeros are considered equal, `Inf` (`-Inf`) only equal `Inf` (`-Inf`),
 one input being `NaN` always results in `false`.
 
 # Reproducibility
-Under the assumption that the inputs follow the IEEE 754 standard (round to nearest, ties 
-to even; gradual underflow) and Julia's default 
+Under the assumption that the inputs (e.g., standard numeric types in Julia such as 
+`Float64`) follow the IEEE 754 standard (round to nearest, ties to even; gradual underflow
+) and Julia's default 
 [MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts)), the 
 result of this function is reproducible across hardware platforms for inputs of the same 
-concrete types and stored values.
+concrete types and stored values. This reproducibility excludes the exact bit patterns of 
+`NaN` results.
 
 # Examples
 ```jldoctest
@@ -356,7 +358,7 @@ checkEqual(num1::Real, num2::Real) = (num1 == num2)
 
 
 """
-    checkNeg(num1::RealOrComplex, num2::RealOrComplex) -> Bool
+    checkNeg(num1::Union{Complex, Real}, num2::Union{Complex, Real}) -> Bool
 
 Return `true` if the corresponding real and imaginary parts of `num1` and `num2` are 
 (mathematically) additive inverse. In the case where `iszero(num1 + num2)` is achieved 
@@ -435,15 +437,15 @@ checkNeg(num1::Complex, num2::Real) = checkNeg(num2, num1)
 
 
 """
-    checkConj(num1::RealOrComplex, num2::RealOrComplex) -> Bool
+    checkConj(num1::Union{Complex, Real}, num2::Union{Complex, Real}) -> Bool
 
 Return `true` if the real parts of `num1` and `num2` are equal under [`checkEqual`](@ref) 
 and their imaginary parts are opposites under [`checkNeg`](@ref). For two real inputs this 
 method fallbacks to calling `checkEqual(num1, num2)`.
 
 # Reproducibility
-The cross-platform guarantee and assumptions of [`checkEqual`](@ref) apply to each 
-component of the inputs.
+The cross-platform guarantee and assumptions of `checkEqual` apply to each component of the 
+inputs.
 
 # Examples
 ```jldoctest

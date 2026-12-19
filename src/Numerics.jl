@@ -187,20 +187,30 @@ end
 """
     checkEqual(num1::Real, num2::Real) -> Bool
 
-Return `true` if `num1` and `num2` are numerically equal. Signed zeros compare equal, 
-and NaNs compare unequal. For comparisons between a `BigFloat` and a `Rational`, preserve 
-the stored precision of the floating-point operand even when the working precision is lower.
+Return `true` if two real numbers have equal numerical values. Specifically, they are 
+compared at their respective stored precisions with no tolerance. Thus, lowering the 
+working precision of `BigFloat` does not change the result for existing inputs. Moreover, 
+two signed zeros are considered equal, `Inf` (`-Inf`) only equal `Inf` (`-Inf`), and having 
+one input being `NaN` always results in `false`.
+
+# Reproducibility
+Under the assumption that the inputs follow the IEEE 754 standard (round to nearest, ties 
+to even; gradual underflow) and Julia's default 
+[MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts)), the 
+result of this function is reproducible across hardware platforms for inputs of the same 
+concrete types and stored values.
 
 # Examples
 ```jldoctest
-julia> let x=BigFloat(1025; precision=64)
+julia> let x = BigFloat(1025; precision=64)
            setprecision(BigFloat, 8) do
-               bl1 =  (x == 1024//1) && !checkEqual(x, 1024//1)
-               bl2 = !(x == 1025//1) &&  checkEqual(x, 1025//1)
-               bl1 && bl2
+               (checkEqual(x, 1024//1), checkEqual(x, 1025//1))
            end
        end
-true
+(false, true)
+
+julia> (checkEqual(-0.0, 0.0), checkEqual(NaN, NaN), checkEqual(Inf, 1//0))
+(true, false, true)
 ```
 """
 function checkEqual(num1::BigFloat, num2::Rational{<:Union{BitSInteger, BitUInteger}})
@@ -246,8 +256,24 @@ checkEqual(num1::Real, num2::Real) = (num1 == num2)
 """
     checkNeg(num1::RealOrComplex, num2::RealOrComplex) -> Bool
 
-Return `true` if `num1` and `num2` are opposites, component by component. Reject sums (out 
-of `num1` and `num2`) that are zero only because of fixed-width integer wraparound.
+Return `true` if the corresponding real and imaginary parts of `num1` and `num2` are 
+(mathematically) additive inverse. In the case where `iszero(num1 + num2)` is achieved 
+through fixed-width integer wraparounds, this function still returns `false`. When one 
+input is `Inf`, it only returns `true` when the other one is `-Inf`, and having one input 
+being `NaN` always results in `false`.
+
+# Reproducibility
+The cross-platform guarantee and assumptions of [`checkEqual`](@ref) apply to each 
+component of the inputs.
+
+# Examples
+```jldoctest
+julia> (checkNeg(0xff, 0x01), checkNeg(typemin(Int8), 0x80))
+(false, true)
+
+julia> checkNeg(complex(1, 2), complex(-1, -2))
+true
+```
 """
 function checkNeg(num1::T1, num2::T2) where {T1<:Real, T2<:Real}
     if T1 <: IntegerOrRational && T2 <: IntegerOrRational
@@ -309,8 +335,22 @@ checkNeg(num1::Complex, num2::Real) = checkNeg(num2, num1)
 """
     checkConj(num1::RealOrComplex, num2::RealOrComplex) -> Bool
 
-Return `true` if `num1` and `num2` are conjugates of each other. Their real parts must be 
-equal and their imaginary parts must be opposites under `checkNeg`.
+Return `true` if the real parts of `num1` and `num2` are equal under [`checkEqual`](@ref) 
+and their imaginary parts are opposites under [`checkNeg`](@ref). For two real inputs this 
+method fallbacks to calling `checkEqual(num1, num2)`.
+
+# Reproducibility
+The cross-platform guarantee and assumptions of [`checkEqual`](@ref) apply to each 
+component of the inputs.
+
+# Examples
+```jldoctest
+julia> checkConj(complex(1, 2), complex(1.0, -2.0))
+true
+
+julia> checkConj(complex(0x00, 0xff), complex(0x00, 0x01))
+false
+```
 """
 function checkConj(num1::Complex{T}, num2::Complex{T}) where {T<:BitTInteger}
     same = real(num1) == real(num2)

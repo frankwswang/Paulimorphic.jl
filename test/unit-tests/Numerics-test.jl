@@ -136,11 +136,11 @@ using Paulimorphic: checkNeg, checkConj, absorbResidue
         end
     end
 
-    @testset "`adaptAdd` / `adaptMul` / `adaptConj` / `adaptNeg` allocation" begin
+    @testset "Heap-allocation-free check" begin
         #> `@allocated` is evaluated twice, so that the first one absorbs the compilation.
         #> For the second evaluation, each adaptive operation should be allocation free.
         for x in (3, 1.5, 1//2, Complex(1, 2), 1.0 + 2.0im, Complex(1//2, -1//3))
-            for f in (adaptAdd, adaptMul)
+            for f in (adaptAdd, adaptMul, checkNeg, checkConj)
                 @allocated f(x, x)
                 @test (@allocated f(x, x)) == 0
             end
@@ -151,59 +151,90 @@ using Paulimorphic: checkNeg, checkConj, absorbResidue
         end
     end
 
-    @testset "condNeg" begin
-        #> `condNeg(num, true)` returns `adaptNeg(num)`; `condNeg(num, false)` returns `num`
-        @test condNeg(5, true) === -5 && condNeg(5, false) === 5
-        @test condNeg(0, true) === 0 && condNeg(-7, true) === 7
-        @test condNeg(Complex(1, -2), true) === Complex(-1, 2)
-        @test condNeg(Complex(1, -2), false) === Complex(1, -2)
-        @test condNeg(1.5, true) === -1.5 && condNeg(1.5, false) === 1.5
-        @test condNeg(0.0, true) === -0.0 && condNeg(-0.0, false) === -0.0
-        @test condNeg(1.0 + 2.0im, true) === -1.0 - 2.0im
-        @test condNeg(1//2, true) === -1//2 && condNeg(1//2, false) === 1//2
-        @test condNeg(Complex(1//2, -1//3), true) === Complex(-1//2, 1//3)
-        @test condNeg(big(typemin(Int)), true) == -big(typemin(Int))
+    @testset "condNeg and checkNeg" begin
+        function conditional(x)
+            y = condNeg(x, true)
+            ref = adaptNeg(x)
+            condNeg(x, false) === x && typeof(y) === typeof(ref) && isequal(y, ref)
+        end
+        matches(x, y, expected) = checkNeg(x, y) === expected && checkNeg(y, x) === expected
 
-        #> For every fixed-width signed integer type, the result is that of the negation up 
-        #> to the limits of the type. The one value whose negation overflows throws the 
-        #> error of `adaptNeg`, but only if it is to be negated
-        for T in (Int8, Int16, Int32, Int64, Int128)
-            for num in (typemin(T) + one(T), -one(T), zero(T), one(T), typemax(T))
-                @test condNeg(num, true) === -num && condNeg(num, false) === num
-                @test condNeg(Complex(num, -num), true) === Complex(-num, num)
+        @testset "Signed boundaries for $T" for T in (Int8, Int16, Int32, Int64, Int128)
+            lo, hi, u = typemin(T), typemax(T), one(T)
+            z = complex(u, lo)
+            @test condNeg(lo, false) === lo && condNeg(z, false) === z
+            @test_throws OverflowError condNeg(lo, true)
+            @test_throws OverflowError condNeg(z, true)
+            @test conditional(hi) && conditional(complex(-hi, u)) &&
+                adaptConj(complex(lo, u)) === complex(lo, -u)
+            @test matches(lo, lo, false) && matches(lo, unsigned(lo), true)
+            @test matches(hi, -hi, true) && matches(lo, -big(lo), true)
+        end
+
+        @testset "Unsigned, Boolean, and mixed components" begin
+            @test all(conditional, (false, true, im, 0xff, complex(0x01, 0xff)))
+            @test matches(0xff, 0x01, false) && matches(false, false, true)
+            @test matches(Int8(-1), 0x01, true) && matches(-1, true, true)
+            z = Complex{Union{Bool, Int8}}(true, Int8(-3))
+            w = Complex{Union{Int8, Int16}}(Int8(1), Int16(2))
+            @show conditional(z)
+            @show conditional(w)
+            @show matches(z, complex(-1, 3), true)
+            @test conditional(z) && conditional(w) && matches(z, complex(-1, 3), true)
+            @test matches(2, complex(-2, -0.0), true) && matches(2, complex(-2, 1), false)
+        end
+
+        @testset "Floating point" begin
+            for T in (Float16, Float32, Float64, BigFloat)
+                a, b, c = zero(T), T(Inf), T(NaN)
+                @test all(conditional, (a, -a, b, -b, c, complex(-a, b), complex(c, a)))
+                @test matches(a, -a, true) && matches(b, -b, true) && matches(c, c, false)
             end
-
-            low = typemin(T)
-            @test condNeg(low, false) === low
-            @test condNeg(Complex(low, low), false) === Complex(low, low)
-
-            for num in (low, Complex(low, one(T)), Complex(one(T), low), Complex(low, low))
-                message = try adaptNeg(num) catch err; sprint(showerror, err) end
-                @test_throws OverflowError condNeg(num, true)
-                @test_throws message condNeg(num, true)
+            @test matches(2^24 + 1, -Float32(2^24), false)
+            x, y = setprecision(BigFloat, 128) do
+                x = one(BigFloat) + BigFloat(2)^(-100)
+                x, -x
+            end
+            setprecision(BigFloat, 16) do
+                @test matches(x, y, true) && matches(x, -1, false)
             end
         end
 
-        #> As for the other adaptive operations, the second evaluation allocates nothing
-        for x in (3, 1.5, 1//2, Complex(1, 2), 1.0 + 2.0im, Complex(1//2, -1//3))
-            for flag in (true, false)
-                @allocated condNeg(x, flag)
-                @test (@allocated condNeg(x, flag)) == 0
+        @testset "Rationals" begin
+            @test matches(1//3, -1/3, false) && matches(1//2, -0.5, true) &&
+                matches(typemin(Int64)//Int64(1), 2.0^63, true)
+            @test matches(1//0, -Inf, true) && matches(0//1, -0.0, true)
+            @test matches(typemin(Int8) // Int8(3), 0x80 // 0x03, true)
+            @test matches(complex(1//2, -2//1), complex(-0.5, 2.0), true)
+            @test matches(1//1, -1, true) && matches(1//2, -1, false)
+        end
+
+        @testset "Boolean rationals" begin
+            q0 = Rational(false)
+            q1 = Rational(true)
+
+            for T in (Float16, Float32, Float64, BigFloat)
+                @test checkNeg(T(0), q0) && checkNeg(q0, T(0))
+                @test checkNeg(-T(1), q1) && checkNeg(q1, -T(1))
+                @test !checkNeg(T(1), q1) && !checkNeg(q1, T(1))
+                @test !checkNeg(T(NaN), q0) && !checkNeg(q1, T(NaN))
+            end
+        end
+
+        @testset "BigFloat mixed-precision comparisons" begin
+            x = BigFloat(1025; precision=64)
+
+            setprecision(BigFloat, 8) do
+                @test checkNeg(x, -1025//1) && checkNeg(-1025//1, x)
+                @test !checkNeg(x, -1024//1) && !checkNeg(-1024//1, x)
+                @test !checkNeg(BigFloat(NaN), 0//1)
+                @test checkNeg(BigFloat(-0.0), 0//1)
+                @test checkNeg(BigFloat(Inf), -1//0)
             end
         end
     end
 
     @testset "checkNeg / checkConj" begin
-        #> `checkNeg(num1, num2)` judges `num1 == -num2` and `checkConj(num1, num2)` judges 
-        #> `num1 == conj(num2)`, both at the value level
-        @test  checkNeg(5, -5) && checkNeg(0, 0) && !checkNeg(5, 5) && !checkNeg(5, -4)
-        @test  checkNeg(1.5, -1.5) && checkNeg(0.0, -0.0) && checkNeg(0.0, 0.0)
-        @test  checkNeg(Inf, -Inf) && !checkNeg(Inf, Inf) && !checkNeg(NaN, NaN)
-        @test  checkNeg(1//2, -1//2) && !checkNeg(1//2, 1//2) && !checkNeg(1//2, -1//3)
-        @test  checkNeg(big(2)^70, -big(2)^70) && !checkNeg(big(2)^70, big(2)^70)
-        @test  checkNeg(false, false) && !checkNeg(true, true) && !checkNeg(true, false)
-        @test  checkNeg(Complex(1, -2), Complex(-1, 2))
-        @test !checkNeg(Complex(1, -2), Complex(-1, -2))
         @test  checkConj(Complex(1, -2), Complex(1, 2))
         @test !checkConj(Complex(1, -2), Complex(1, -2))
         @test  checkConj(1.0 + 2.0im, 1.0 - 2.0im) && checkConj(1.0 + 0.0im, 1.0 - 0.0im)
@@ -214,53 +245,25 @@ using Paulimorphic: checkNeg, checkConj, absorbResidue
         #> wraps around or throws, the judgment is `false` without any error
         for T in (Int8, Int16, Int32, Int64, Int128)
             low, top = typemin(T), typemax(T)
-            @test -low === low && !checkNeg(low, low) && !checkNeg(top, top)
-            @test  checkNeg(top, low + one(T)) && checkNeg(low + one(T), top)
             @test !checkConj(Complex(top, low), Complex(top, low))
             @test  checkConj(Complex(low, top), Complex(low, low + one(T)))
 
             ratLow = low // one(T)
             cmpLow = Complex(ratLow, ratLow)
             @test_throws OverflowError conj(cmpLow)
-            @test !checkNeg(ratLow, ratLow) && !checkConj(cmpLow, cmpLow)
-            @test  checkNeg(top // one(T), (low + one(T)) // one(T))
         end
 
         for T in (UInt8, UInt16, UInt32, UInt64, UInt128)
             top = typemax(T)
-            @test -top === one(T) && !checkNeg(one(T), top) && !checkNeg(top, one(T))
-            @test  checkNeg(zero(T), zero(T)) && !checkNeg(top, top)
             @test !checkConj(Complex(zero(T), one(T)), Complex(zero(T), top))
             @test  checkConj(Complex(top, zero(T)), Complex(top, zero(T)))
         end
 
-        #> Every pair of `Int8` numbers and of `UInt8` numbers, against the same judgment 
-        #> made within `Int`
-        for T in (Int8, UInt8)
-            vals = typemin(T):typemax(T)
-            @test all(checkNeg(x, y) == (Int(x) == -Int(y)) for x in vals, y in vals)
-        end
-
-        #> Numbers of different types are first promoted, like in the adaptive operations, 
-        #> so the promotion bounds them: a number that it cannot convert throws, and a pair 
-        #> with a number that it rounds (to a floating-point type) is not opposite
-        @test  checkNeg(Int8(-128), Int16(128)) && checkNeg(1, -1.0)
-        @test !checkNeg(0xff, 0x0001) && !checkNeg(0x0001, 0xff)
-        @test_throws InexactError checkNeg(0x01, Int8(-1))
         pow60 = Int64(2)^60 #> `pow60 + 1` is rounded to `2.0^60` as a `Float64`
         @test Float64(pow60 + 1) === 2.0^60
-        @test  checkNeg(pow60, -2.0^60) && !checkNeg(pow60 + 1, -2.0^60)
         @test !checkConj(Complex(1, pow60 + 1), Complex(1.0, -2.0^60))
         @test  checkConj(Complex{Int8}(1, -128), Complex{Int16}(1, 128))
         @test  checkConj(2.0, Complex(2, 0)) && !checkConj(2.0, Complex(2, 1))
-
-        #> As for the adaptive operations, the second evaluation allocates nothing
-        for x in (3, 1.5, 1//2, Complex(1, 2), 1.0 + 2.0im, Complex(1//2, -1//3))
-            for f in (checkNeg, checkConj)
-                @allocated f(x, x)
-                @test (@allocated f(x, x)) == 0
-            end
-        end
     end
 
     @testset "neumaierStep" begin

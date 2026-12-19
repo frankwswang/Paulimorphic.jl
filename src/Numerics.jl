@@ -439,7 +439,14 @@ true
 function checkNeg(num1::T1, num2::T2) where {T1<:Real, T2<:Real}
     if T1 <: IntegerOrRational && T2 <: IntegerOrRational
         #> `Rational` instances always have unique reduced representations
-        denominator(num1) == denominator(num2) && checkNeg(numerator(num1), numerator(num2))
+        sameDen = denominator(num1) == denominator(num2)
+        n1, n2 = numerator(num1), numerator(num2)
+        #> Evaluating both comparisons eagerly for fixed-width integers is more efficient
+        if n1 isa BitTInteger && n2 isa BitTInteger
+            sameDen & checkNeg(n1, n2)
+        else
+            sameDen && checkNeg(n1, n2)
+        end
     elseif T1 === T2
         num1 == -num2
     else

@@ -51,55 +51,141 @@ toBitIntData(rng::UnitRange{<:Integer}, objName::Symbol=:rng) =
 toBitIntData(Int, rng, objName)
 
 
-#> Adaptive overflow-check arithmetics for numeric types based on fixed-width signed 
-#> integers. Every other type falls back to `+`, `*`, `conj`, and `-` (so floating-point 
-#> arithmetic remains unchanged).
 """
-    adaptAdd(num1::RealOrComplex, num2::RealOrComplex)
+    applyExactOperands(op, lObj::BigFloat, rObj::$BitTInteger) -> Any
 
-Return `num1 + num2` with adaptive overflow checks on operands with supported types, 
-including `Complex{T}` instances where `T` can be checked. When the overflow checking is 
-not available, this function falls back to directly calling `Base.:+`.
+Apply `op` without first rounding either operand. The operation determines how to round the 
+result and handle overflow. This function adds no overflow checks.
+
+# Examples
+```jldoctest
+julia> setprecision(BigFloat, 8) do
+           applyWithExactInteger(+, BigFloat(-256), Int64(257)) == 1
+       end
+true
+```
 """
-function adaptAdd(num1::T1, num2::T2) where {T1<:RealOrComplex, T2<:RealOrComplex}
+function applyExactOperands(op::F, lObj::BigFloat, rObj::BitTInteger) where {F}
+    rBitNum = 8sizeof(rObj)
+    rFormatted = if rObj isa Bool || precision(BigFloat) >= rBitNum
+        rObj
+    else
+        BigFloat(rObj; precision=rBitNum)
+    end
+    op(lObj, rFormatted)
+end
+
+
+"""
+    adaptAdd(num1::Union{Complex, Real}, num2::Union{Complex, Real}) -> Union{Complex, Real}
+
+Return the sum of `num1` and `num2` with adaptive overflow checking. For inputs that can be 
+promoted to `$BitTInteger` (or `$(Complex{<:BitTInteger})`), this function will throw an 
+`OverflowError` on signed overflow during the addition. For a `Real` and a `Complex` input, 
+only the real parts are added, and the imaginary part is carried through the result 
+constructor.
+
+For a `BigFloat` and a `$BitTInteger` input, this function uses the full stored 
+floating-point value and the exact integer value to perform addition, then rounds the 
+resulting sum to the working precision. Adding an integer zero (including `false`) to a 
+`BigFloat` preserves the sign of the floating-point operand if it is zero. The result is 
+returned at the working precision, which may lead to rounding.
+
+For other types of inputs, this function fall backs to calling `+(num1, num2)`.
+
+# Reproducibility
+Under the assumption that the inputs (e.g., standard numeric types in Julia such as 
+`Float64`) follow the IEEE 754 standard (round to nearest, ties to even; gradual underflow
+) and Julia's default 
+[MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts)), the 
+result of this function is reproducible across hardware platforms for inputs of the same 
+concrete types and stored values. This reproducibility excludes the exact bit patterns of 
+`NaN` results.
+
+# Examples
+```jldoctest
+julia> adaptAdd(0xff, 0x01)
+0x00
+
+julia> signbit(imag( adaptAdd(1.0, complex(2.0, -0.0)) ))
+true
+
+julia> adaptAdd(typemax(Int8), Int8(1))
+ERROR: OverflowError: 127 + 1 overflowed for type Int8
+[...]
+```
+"""
+function adaptAdd(num1::Complex, num2::Complex)
+    rPart = adaptAdd(real(num1), real(num2))
+    iPart = adaptAdd(imag(num1), imag(num2))
+    Complex(rPart, iPart)
+end
+
+function adaptAdd(num1::T1, num2::T2) where {T1<:Real, T2<:Real}
     if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
         Base.Checked.checked_add(num1, num2)
     else
         num1 + num2
     end
 end
-#>> Complex-complex addition
-function adaptAdd(num1::Complex, num2::Complex)
-    rPart = adaptAdd(real(num1), real(num2))
-    iPart = adaptAdd(imag(num1), imag(num2))
-    Complex(rPart, iPart)
-end
-#>> Real-complex addition
-function adaptAdd(num1::Real, num2::Complex)
-    Complex(adaptAdd(num1, real(num2)), imag(num2))
-end
-#>> Complex-real addition
-function adaptAdd(num1::Complex, num2::Real)
-    Complex(adaptAdd(num2, real(num1)), imag(num1))
-end
 
-
-"""
-    adaptAdd(num1::RealOrComplex, num2::RealOrComplex)
-
-Return `num1 * num2` with adaptive overflow checks on operands with supported types, 
-including `Complex{T}` instances where `T` can be checked. When the overflow checking is 
-not available, this function falls back to directly calling `Base.:*`.
-"""
-function adaptMul(num1::T1, num2::T2) where {T1<:RealOrComplex, T2<:RealOrComplex}
-    if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
-        Base.Checked.checked_mul(num1, num2)
+function adaptAdd(num1::BigFloat, num2::BitTInteger)
+    if iszero(num2)
+        BigFloat(num1)
     else
-        num1 * num2
+        applyExactOperands(+, num1, num2)
     end
 end
-#>> Complex-complex machine-integer multiplication
-function adaptMul(num1::ComplexBitTInteger, num2::ComplexBitTInteger)
+
+adaptAdd(num1::BitTInteger, num2::BigFloat) = adaptAdd(num2, num1)
+
+adaptAdd(num1::Real, num2::Complex) = Complex(adaptAdd(num1, real(num2)), imag(num2))
+
+adaptAdd(num1::Complex, num2::Real) = Complex(adaptAdd(num2, real(num1)), imag(num1))
+
+
+const CONSTVAR!!strongZeroDocURL = "https://docs.julialang.org/en/v1/manual/mathematical-"*
+                                   "operations/#Arithmetic-operations-with-Bool-values"
+
+"""
+    adaptMul(num1::Union{Complex, Real}, num2::Union{Complex, Real}) -> Union{Complex, Real}
+
+Return the product of `num1` and `num2` with adaptive overflow checking. For complex inputs 
+`a + b*im` and `c + d*im`, this function computes `a*c - b*d` and `a*d + b*c` with separate 
+scalar operations. When the inputs can be promoted to `$BitTInteger` (or 
+`$(Complex{<:BitTInteger})`), it will throw an `OverflowError` on any signed overflow appears 
+in the intermediate steps.
+
+For a `BigFloat` and a `$BitTInteger` input, this function uses the full stored 
+floating-point value and the exact integer value to perform multiplication, then rounds the 
+resulting product to the working precision. Multiplication by `false` returns a signed zero 
+even for `Inf` or `NaN`, following Julia's [strong-zero rule]($CONSTVAR!!strongZeroDocURL).
+
+For other types of inputs, this function fall backs to calling `*(num1, num2)`.
+
+# Reproducibility
+The guarantees, assumptions and exclusions of [`adaptAdd`](@ref) also apply to this 
+function. Each floating-point product, sum and difference in complex multiplication
+rounds separately and no fused multiply-add operations are used.
+
+# Examples
+```jldoctest
+julia> setprecision(BigFloat, 8) do
+           x = BigFloat(1025; precision=64)
+           y = adaptMul(x, true)
+           (y == 1024, precision(y))
+       end
+(true, 8)
+
+julia> (iszero(adaptMul(BigFloat(Inf), false)), isnan(adaptMul(BigFloat(Inf), Int8(0))))
+(true, true)
+
+julia> adaptMul(Complex{Int8}(13, 3), Complex{Int8}(10, 1)) #> Exact result: `127 + 43im`
+ERROR: OverflowError: 13 * 10 overflowed for type Int8
+[...]
+```
+"""
+function adaptMul(num1::Complex{T1}, num2::Complex{T2}) where {T1<:Real, T2<:Real}
     x1, y1 = reim(num1)
     x2, y2 = reim(num2)
     x12, y12 = adaptMul(x1, x2), adaptMul(y1, y2)
@@ -113,15 +199,31 @@ function adaptMul(num1::ComplexBitTInteger, num2::ComplexBitTInteger)
 
     Complex(x, y)
 end
-#>> Real-complex machine-integer multiplication
-function adaptMul(num1::BitTInteger, num2::ComplexBitTInteger)
+
+function adaptMul(num1::T1, num2::T2) where {T1<:Real, T2<:Real}
+    if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
+        Base.Checked.checked_mul(num1, num2)
+    else
+        num1 * num2
+    end
+end
+
+function adaptMul(num1::BigFloat, num2::BitTInteger)
+    if num2 isa Bool #> Impose working-precision rounding for `num2=true`
+        BigFloat(num1 * num2)
+    else
+        applyExactOperands(*, num1, num2)
+    end
+end
+
+adaptMul(num1::BitTInteger, num2::BigFloat) = adaptMul(num2, num1)
+
+function adaptMul(num1::Real, num2::Complex)
     x2, y2 = reim(num2)
     Complex(adaptMul(num1, x2), adaptMul(num1, y2))
 end
-#>> Complex-real machine-integer multiplication
-function adaptMul(num1::ComplexBitTInteger, num2::BitTInteger)
-    adaptMul(num2, num1)
-end
+
+adaptMul(num1::Complex, num2::Real) = adaptMul(num2, num1)
 
 
 """

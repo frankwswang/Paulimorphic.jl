@@ -87,7 +87,7 @@ canonicalizeNaN(num::Float64) = ifelse(isnan(num), NaN64::Float64, num)
 
 
 """
-    applyExactOperands(op, lObj::BigFloat, rObj::$BitTInteger) -> Any
+    exactApply(op, lObj::BigFloat, rObj::$BitTInteger) -> Any
 
 Apply `op` without first rounding either operand. The operation determines how to round the 
 result and handle overflow. This function adds no overflow checks.
@@ -95,12 +95,12 @@ result and handle overflow. This function adds no overflow checks.
 # Examples
 ```jldoctest
 julia> setprecision(BigFloat, 8) do
-           applyExactOperands(+, BigFloat(-256), Int64(257)) == 1
+           exactApply(+, BigFloat(-256), Int64(257)) == 1
        end
 true
 ```
 """
-function applyExactOperands(op::F, lObj::BigFloat, rObj::BitTInteger) where {F}
+function exactApply(op::F, lObj::BigFloat, rObj::BitTInteger) where {F}
     rBitNum = 8sizeof(rObj)
     rFormatted = if rObj isa Bool || precision(BigFloat) >= rBitNum
         rObj
@@ -173,7 +173,7 @@ function adaptAdd(num1::T1, num2::T2, canonicalNaN::Bool=true) where {T1<:Real, 
 end
 
 function adaptAdd(num1::BigFloat, num2::BitTInteger, canonicalNaN::Bool=true)
-    res = iszero(num2) ? BigFloat(num1) : applyExactOperands(+, num1, num2)
+    res = iszero(num2) ? BigFloat(num1) : exactApply(+, num1, num2)
     canonicalNaN ? canonicalizeNaN(res) : res
 end
 
@@ -265,7 +265,7 @@ function adaptMul(num1::BigFloat, num2::BitTInteger, canonicalNaN::Bool=true)
     res = if num2 isa Bool #> Impose working-precision rounding for `num2=true`
         BigFloat(num1 * num2)
     else
-        applyExactOperands(*, num1, num2)
+        exactApply(*, num1, num2)
     end
     canonicalNaN ? canonicalizeNaN(res) : res
 end

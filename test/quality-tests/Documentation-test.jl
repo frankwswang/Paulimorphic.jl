@@ -97,7 +97,7 @@ end
               Paulimorphic.shiftBits!, Paulimorphic.stampBits!, Paulimorphic.genMemory, 
               Paulimorphic.PauliTermDict, Paulimorphic.compareBits, 
               Paulimorphic.toBitIntData, Paulimorphic.traverseMatrixEntries, 
-              Paulimorphic.applyExactOperands, Paulimorphic.adaptAdd, 
+              Paulimorphic.exactApply, Paulimorphic.adaptAdd, 
               Paulimorphic.adaptMul, Paulimorphic.adaptNeg, Paulimorphic.adaptConj, 
               Paulimorphic.condNeg, Paulimorphic.checkEqual, Paulimorphic.checkNeg, 
               Paulimorphic.checkConj]

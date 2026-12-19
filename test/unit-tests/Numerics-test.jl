@@ -1,7 +1,7 @@
 using Test
 using Paulimorphic: neumaierStep, neumaierAdd, neumaierSum, evalMagnitude, extendType
 using Paulimorphic: adaptAdd, adaptMul, adaptConj, adaptNeg, condNeg, toBitIntData
-using Paulimorphic: checkNeg, checkConj, absorbResidue
+using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
 
 @testset "Numerics.jl" begin
     @testset "`adaptAdd` and `adaptMul`" begin
@@ -93,7 +93,7 @@ using Paulimorphic: checkNeg, checkConj, absorbResidue
         end
     end
 
-    @testset "adaptNeg and adaptConj" begin
+    @testset "`adaptNeg`` and `adaptConj`" begin
         function agrees(f, op, x)
             actual, expected = f(x), op(x)
             typeof(actual) === typeof(expected) && isequal(actual, expected)
@@ -136,22 +136,7 @@ using Paulimorphic: checkNeg, checkConj, absorbResidue
         end
     end
 
-    @testset "Heap-allocation-free check" begin
-        #> `@allocated` is evaluated twice, so that the first one absorbs the compilation.
-        #> For the second evaluation, each adaptive operation should be allocation free.
-        for x in (3, 1.5, 1//2, Complex(1, 2), 1.0 + 2.0im, Complex(1//2, -1//3))
-            for f in (adaptAdd, adaptMul, checkNeg, checkConj)
-                @allocated f(x, x)
-                @test (@allocated f(x, x)) == 0
-            end
-            for f in (adaptConj, adaptNeg)
-                @allocated f(x)
-                @test (@allocated f(x)) == 0
-            end
-        end
-    end
-
-    @testset "condNeg and checkNeg" begin
+    @testset "`condNeg` and `checkNeg`" begin
         function conditional(x)
             y = condNeg(x, true)
             ref = adaptNeg(x)
@@ -177,9 +162,6 @@ using Paulimorphic: checkNeg, checkConj, absorbResidue
             @test matches(Int8(-1), 0x01, true) && matches(-1, true, true)
             z = Complex{Union{Bool, Int8}}(true, Int8(-3))
             w = Complex{Union{Int8, Int16}}(Int8(1), Int16(2))
-            @show conditional(z)
-            @show conditional(w)
-            @show matches(z, complex(-1, 3), true)
             @test conditional(z) && conditional(w) && matches(z, complex(-1, 3), true)
             @test matches(2, complex(-2, -0.0), true) && matches(2, complex(-2, 1), false)
         end
@@ -234,36 +216,111 @@ using Paulimorphic: checkNeg, checkConj, absorbResidue
         end
     end
 
-    @testset "checkNeg / checkConj" begin
-        @test  checkConj(Complex(1, -2), Complex(1, 2))
-        @test !checkConj(Complex(1, -2), Complex(1, -2))
-        @test  checkConj(1.0 + 2.0im, 1.0 - 2.0im) && checkConj(1.0 + 0.0im, 1.0 - 0.0im)
-        @test  checkConj(3, 3) && !checkConj(3, -3) && checkConj(1//2, 1//2)
-        @test  checkConj(Complex(1//2, -1//3), Complex(1//2, 1//3))
-
-        #> Where the opposite number (or the conjugate) is not representable, such that `-` 
-        #> wraps around or throws, the judgment is `false` without any error
-        for T in (Int8, Int16, Int32, Int64, Int128)
-            low, top = typemin(T), typemax(T)
-            @test !checkConj(Complex(top, low), Complex(top, low))
-            @test  checkConj(Complex(low, top), Complex(low, low + one(T)))
-
-            ratLow = low // one(T)
-            cmpLow = Complex(ratLow, ratLow)
-            @test_throws OverflowError conj(cmpLow)
+    @testset "Mixed-precision checking" begin
+        function checkPair(x, y, eq, neg)
+            for (a, b) in ((x, y), (y, x))
+                @test checkEqual(a, b) === eq
+                @test checkNeg(a, b) === neg
+                @test checkConj(a, b) === eq
+                @test checkConj(complex(zero(a), a), complex(zero(b), b)) === neg
+            end
         end
 
-        for T in (UInt8, UInt16, UInt32, UInt64, UInt128)
-            top = typemax(T)
-            @test !checkConj(Complex(zero(T), one(T)), Complex(zero(T), top))
-            @test  checkConj(Complex(top, zero(T)), Complex(top, zero(T)))
+        @test !get_zero_subnormals()
+        @test rounding(BigFloat) == RoundNearest
+        @testset "Special values" begin
+            for (T, k) in ((Float16,24), (Float32,149), (Float64,1074))
+                t = nextfloat(zero(T))
+                checkPair(t, big(1)//(big(1)<<k), true, false)
+                checkPair(t, zero(T), false, false)
+                checkPair(-zero(T), zero(T), true, true)
+                checkPair(T(NaN), T(NaN), false, false)
+                checkPair(T(NaN), big(1)//big(0), false, false)
+                checkPair(T(Inf), big(1)//big(0), true, false)
+                checkPair(-T(Inf), 1//0, false, true)
+                checkPair(T(Inf), Rational{Bool}(true,false), true, false)
+                @test !checkConj(0, complex(zero(T), t))
+                @test !checkNeg(complex(zero(T), t), 0)
+            end
+            @test checkConj(complex(Inf,Inf), complex(Inf,-Inf))
+            @test !checkConj(complex(1,NaN),complex(1,NaN))
+            @test !checkNeg(complex(NaN,1),complex(NaN,-1))
         end
+        @testset "Integer and rational boundaries" begin
+            for T in (Int8, Int16, Int32, Int64, Int128)
+                lo = typemin(T)
+                checkPair(lo, lo, true, false)
+                checkPair(lo, unsigned(lo), false, true)
+                checkPair(lo, -big(lo), false, true)
+                checkPair(lo//T(3), unsigned(lo)//unsigned(T(3)), false, true)
+            end
+            checkPair(0xff, 0x01, false, false)
+            checkPair(false, 0x00, true, true)
+            checkPair(true, -1, false, true)
+            @test !checkConj(complex(0x00,0xff),complex(0x00,0x01))
+        end
+        @testset "Stored and working precision" begin
+            x = BigFloat(1025; precision=64)
+            y = BigFloat(512.5; precision=64)
+            tiny = ldexp(BigFloat(1), -127)
+            q = UInt128(1)//(UInt128(1)<<127)
+            for p in (8, 256)
+                setprecision(BigFloat, p) do
+                    checkPair(x, 1024//1, false, false)
+                    checkPair(x, 1025//1, true, false)
+                    checkPair(x, big(-1025)//big(1), false, true)
+                    checkPair(y, 1025//2, true, false)
+                    checkPair(y, -1025//2, false, true)
+                    checkPair(tiny, q, true, false)
+                    @test checkConj(complex(x,y), complex(1025//1,-1025//2))
+                    @test precision(BigFloat) == p
+                end
+            end
+        end
+        # This stress test intentionally changes MPFR's internal exponent limit.
+        # All MPFR operands remain in range. Only the intermediate x*2 can overflow.
+        @testset "Restricted MPFR exponent range" begin
+            M = Base.MPFR
+            old = M.get_emax()
+            x = BigFloat(512.5; precision=64)
+            minus_x = -x
+            q = (big(1)<<100)//big(1)
+            try
+                for e in (101, 100, 11, 10)
+                    M.set_emax!(e)
+                    @test isinf(ldexp(x,1)) == (e == 10)
+                    for p in (8,256)
+                        setprecision(BigFloat,p) do
+                            checkPair(Inf, q, false, false)
+                            checkPair(-Inf, q, false, false)
+                            checkPair(x, 1025//2, true, false)
+                            checkPair(x, 1027//2, false, false)
+                            checkPair(x, -1025//2, false, true)
+                            checkPair(minus_x, -1025//2, true, false)
+                            @test checkConj(complex(x,x), complex(1025//2,-1025//2))
+                        end
+                    end
+                end
+            finally
+                M.set_emax!(old)
+            end
+            @test M.get_emax() == old
+        end
+    end
 
-        pow60 = Int64(2)^60 #> `pow60 + 1` is rounded to `2.0^60` as a `Float64`
-        @test Float64(pow60 + 1) === 2.0^60
-        @test !checkConj(Complex(1, pow60 + 1), Complex(1.0, -2.0^60))
-        @test  checkConj(Complex{Int8}(1, -128), Complex{Int16}(1, 128))
-        @test  checkConj(2.0, Complex(2, 0)) && !checkConj(2.0, Complex(2, 1))
+    @testset "Heap-allocation-free check" begin
+        #> `@allocated` is evaluated twice, so that the first one absorbs the compilation.
+        #> For the second evaluation, each adaptive operation should be allocation free.
+        for x in (3, 1.5, 1//2, Complex(1, 2), 1.0 + 2.0im, Complex(1//2, -1//3))
+            for f in (adaptAdd, adaptMul, checkNeg, checkConj)
+                @allocated f(x, x)
+                @test (@allocated f(x, x)) == 0
+            end
+            for f in (adaptConj, adaptNeg)
+                @allocated f(x)
+                @test (@allocated f(x)) == 0
+            end
+        end
     end
 
     @testset "neumaierStep" begin

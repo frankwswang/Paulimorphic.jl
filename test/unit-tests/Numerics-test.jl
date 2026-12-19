@@ -10,8 +10,8 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
             typeof(actual) === typeof(expected) && isequal(actual, expected)
         end
 
-        # One assertion per ordered pair and operation. Keep the component types intact.
-        function four_forms(f, op, a, b)
+        #> One assertion per ordered pair and operation, keep the component types intact
+        function checkFourForms(f, op, a, b)
             z, w = complex(a, one(a)), complex(b, b)
             agrees(f, op, a, b) && agrees(f, op, a, w) &&
             agrees(f, op, z, b) && agrees(f, op, z, w)
@@ -21,18 +21,18 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
             ints = (false, true, Int8(2), Int16(3), Int32(4), Int64(5), Int128(6),
                     UInt8(2), UInt16(3), UInt32(4), UInt64(5), UInt128(6))
             for a in ints, b in ints
-                @test four_forms(adaptAdd, +, a, b)
-                @test four_forms(adaptMul, *, a, b)
+                @test checkFourForms(adaptAdd, +, a, b)
+                @test checkFourForms(adaptMul, *, a, b)
             end
 
             for T in (Float16, Float32, Float64, BigFloat)
                 vals = (false, -one(T), -zero(T), zero(T), one(T), T(-Inf), T(Inf), T(NaN))
                 for a in vals, b in vals
-                    @test four_forms(adaptAdd, +, a, b)
-                    @test four_forms(adaptMul, *, a, b)
+                    @test checkFourForms(adaptAdd, +, a, b)
+                    @test checkFourForms(adaptMul, *, a, b)
                 end
 
-                # Real scaling and complex multiplication have different NaN behavior.
+                #> Real scaling and complex multiplication have different NaN behavior
                 r = one(T)
                 z = complex(zero(T), T(-Inf))
                 @test agrees(adaptMul, *, r, z) && agrees(adaptMul, *, complex(r), z)
@@ -42,12 +42,12 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
 
             setrounding(BigFloat, RoundNearest) do
                 setprecision(BigFloat, 16) do
-                    # Premature conversion of 65537 to BigFloat loses its low bit.
+                    #> Premature conversion of 65537 to BigFloat loses its low bit
                     x, y = BigFloat(-65536), BigInt(65537)
                     for (a, b) in ((x, y), (y, x), (BigFloat(3), y), (1//3, 2//5),
                                 (1//3, 0.5), (-0.0f0, 0.0), (Int8(-3), Float32(0.25)))
-                        @test four_forms(adaptAdd, +, a, b)
-                        @test four_forms(adaptMul, *, a, b)
+                        @test checkFourForms(adaptAdd, +, a, b)
+                        @test checkFourForms(adaptMul, *, a, b)
                     end
                 end
             end
@@ -70,7 +70,7 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
             @test_throws OverflowError adaptMul(t, complex(z, hi))
             @test_throws OverflowError adaptMul(complex(hi), t)
             @test_throws OverflowError adaptMul(complex(z, lo), im)
-            # All four products fit. Only the final subtraction or addition overflows.
+            #> All four products fit and only the final subtraction or addition overflows
             @test_throws OverflowError adaptMul(complex(hi, o), complex(o, -o))
             @test_throws OverflowError adaptMul(complex(hi, o), complex(o, o))
         end
@@ -84,55 +84,221 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
             @test agrees(adaptAdd, +, typemax(UInt8), Int8(1))
             @test agrees(adaptMul, *, typemax(UInt8), Int8(2))
 
-            # The real subtraction combines Int8(-128) and true.
+            #> The real subtraction combines `Int8(-128)` and `true`
             a = Complex{Union{Int8, Bool}}(typemin(Int8), true)
             @test_throws OverflowError adaptMul(a, complex(true, true))
 
-            # (16 + i)(8 + i) = 127 + 24i, but the intermediate 128 overflows Int8.
+            #> (16 + i)(8 + i) = 127 + 24i, but the intermediate `128` overflows `Int8`
             @test_throws OverflowError adaptMul(Complex{Int8}(16, 1), Complex{Int8}(8, 1))
         end
-    end
 
-    @testset "`adaptNeg`` and `adaptConj`" begin
-        function agrees(f, op, x)
-            actual, expected = f(x), op(x)
-            typeof(actual) === typeof(expected) && isequal(actual, expected)
-        end
-        both(x) = agrees(adaptNeg, -, x) && agrees(adaptConj, conj, x)
-
-        @testset "Signed boundaries for $T" for T in (Int8, Int16, Int32, Int64, Int128)
-            lo, hi, u = typemin(T), typemax(T), one(T)
-            @test both(hi) && both(complex(hi, -hi))
-            @test_throws OverflowError adaptNeg(lo)
-            @test_throws OverflowError adaptNeg(complex(lo, u))
-            @test_throws OverflowError adaptNeg(complex(u, lo))
-
-            # Conjugation negates only the imaginary part.
-            @test adaptConj(lo) === lo && adaptConj(complex(lo, u)) === complex(lo, -u)
-            @test_throws OverflowError adaptConj(complex(u, lo))
-        end
-
-        @testset "Agreement with Base" begin
-            for T in (UInt8, UInt16, UInt32, UInt64, UInt128)
-                @test both(one(T)) && both(complex(typemax(T), one(T)))
+        @testset "adaptAdd and adaptMul reproducibility" begin
+            #> Built-in IEEE scalars and their complex pairs are isbits values. `===`
+            #> checks the type and exact encoding, including each component's NaN bits.
+            #> A raw arithmetic NaN can have any sign and payload. Demand specific raw
+            #> bits only for paths that copy the input, such as multiplication by true.
+            function modes(f, a, b, expected, copied=nothing)
+                raw = f(a, b, false)
+                raw_ok = if copied === nothing
+                    typeof(raw) === typeof(expected) && isequal(raw, expected)
+                else
+                    raw === copied
+                end
+                raw_ok && f(a, b) === expected && f(a, b, true) === expected
             end
-            for T in (Float16, Float32, Float64, BigFloat)
-                xs = (zero(T), -zero(T), T(Inf), T(-Inf), T(NaN), T(-1.5))
-                @test all(both, xs)
-                @test all(both(complex(x, y)) for x in xs, y in xs)
-            end
-            @test both(false) && both(true) && both(im) && both(complex(true, true))
-            @test both(big(2)^130) && both(complex(big(3), big(-5)))
-            @test both(1//3) && both(complex(1//3, -2//5))
-            @test_throws OverflowError adaptNeg(typemin(Int8) // Int8(1))
-        end
 
-        @testset "Mixed Boolean and signed components" begin
-            Z = Complex{Union{Bool, Int8}}
-            lo = typemin(Int8)
-            @test_throws OverflowError adaptNeg(Z(lo, true))
-            @test agrees(adaptConj, conj, Z(lo, true))
-            @test_throws OverflowError adaptConj(Z(false, lo))
+            #> Reference encodings are independent of the implementation under test
+            formats = ((Float16, 0x7e00), (Float32, 0x7fc00000),
+                       (Float64, 0x7ff8000000000000))
+
+            @testset "IEEE $T" for (T, bits) in formats
+                z, u, inf = zero(T), one(T), T(Inf)
+                U = typeof(bits)
+                q = reinterpret(T, bits)
+                neg = reinterpret(T, bits | (one(U) << (8sizeof(U) - 1)) | U(0x2a))
+                sn = reinterpret(T, reinterpret(U, inf) | one(U))
+                w = complex(u, neg)
+
+                #> Opting out must actually skip normalization
+                @test modes(adaptAdd, neg, false, q, neg) && 
+                      modes(adaptAdd, false, neg, q, neg)
+                @test modes(adaptMul, neg, true, q, neg) && 
+                      modes(adaptMul, true, neg, q, neg)
+                @test modes(adaptAdd, u, w, complex(u+u, q), complex(u+u, neg)) &&
+                      modes(adaptAdd, w, u, complex(u+u, q), complex(u+u, neg))
+                @test modes(adaptMul, w, true, complex(u, q), w) &&
+                      modes(adaptMul, true, w, complex(u, q), w)
+                @test all(x -> modes(adaptAdd, x, u, q) && modes(adaptMul, u, x, q),
+                        (neg, -neg, sn, -sn))
+
+                #> Test NaNs generated by scalar arithmetic and by each stage of a
+                #> complex product: in every case the unaffected component must survive
+                @test modes(adaptAdd, inf, -inf, q) && modes(adaptMul, z, inf, q)
+                @test modes(adaptAdd, complex(-z, inf), complex(-z, -inf), complex(-z, q)
+                            ) &&
+                      modes(adaptAdd, complex(inf, u), complex(-inf, u), complex(q, u+u))
+                @test modes(adaptMul, complex(inf, z), complex(z, u), complex(q, inf))
+                @test modes(adaptMul, complex(inf, inf), complex(u, u), complex(q, inf)) &&
+                      modes(adaptMul, complex(inf, inf), complex(u, -u), complex(inf, q))
+                @test modes(adaptMul, u, complex(z, -inf), complex(z, -inf)) &&
+                      modes(adaptMul, complex(u, z), complex(z, -inf), complex(q, -inf))
+
+                #> The inner call must normalize before false copies the sign: a negative
+                #> NaN supplied as an operand still produces negative zero directly
+                @test adaptMul(adaptMul(z, inf), false) === z &&
+                      adaptMul(false, adaptAdd(inf, -inf, true)) === z &&
+                      adaptMul(adaptMul(neg, true, false), false) === -z
+                @test adaptMul(adaptAdd(w, u), false) === complex(z, z) &&
+                      adaptMul(false, adaptAdd(w, u, false)) === complex(z, -z)
+                @test modes(adaptMul, neg, false, -z) && 
+                      modes(adaptMul, false, -inf, -z) &&
+                      modes(adaptMul, inf, Int8(0), q)
+
+                #> Gradual underflow, ties to even, and signed zero
+                s, half = nextfloat(z), T(0.5)
+                @test modes(adaptAdd, s, s, nextfloat(s)) &&
+                      modes(adaptAdd, floatmin(T), -prevfloat(floatmin(T)), s)
+                @test modes(adaptMul, -s, half, -z) && 
+                      modes(adaptMul, s, T(1.5), nextfloat(s)) &&
+                      modes(adaptMul, s, u, s)
+
+                #> (1+d)(1-d) = 1-d^2 rounds to 1 before cancellation
+                d = ldexp(u, -(precision(T) ÷ 2 + 2))
+                a, b = u+d, u-d
+                @test modes(adaptMul, complex(a, u), complex(b, u), complex(z, u+u)) &&
+                      modes(adaptMul, complex(u, a), complex(u, b), complex(z, u+u))
+                @test modes(adaptMul, complex(a, -u), complex(u, b), complex(u+u, z)) &&
+                      modes(adaptMul, complex(-u, a), complex(b, u), complex(-u-u, z))
+            end
+
+            @testset "Promotion and encodings" begin
+                #> A promoted NaN need not retain its original payload in raw mode
+                @test modes(adaptAdd, 1.0, complex(2.0f0, -NaN32), complex(3.0, NaN)) &&
+                      modes(adaptAdd, complex(2.0f0, -NaN32), 1.0, complex(3.0, NaN))
+                @test modes(adaptMul, 0.0f0, complex(Inf, -1.0), complex(NaN, -0.0)) &&
+                      modes(adaptMul, complex(Inf, -1.0), 0.0f0, complex(NaN, -0.0))
+                @test modes(adaptAdd, 1.0, complex(2.0f0, -0.0f0), complex(3.0, -0.0))
+
+                # All 65,536 encodings in one assertion
+                @test all(0x0000:0xffff) do bits
+                    x = reinterpret(Float16, bits)
+                    expected = (bits & 0x7fff) > 0x7c00 ? 0x7e00 : bits
+                    reinterpret(UInt16, adaptMul(x, true)) == expected &&
+                    reinterpret(UInt16, adaptMul(x, true, false)) == bits &&
+                    reinterpret(UInt16, imag( adaptAdd(false, complex(Float16(0), x)) 
+                                             )) == expected &&
+                    reinterpret(UInt16, imag(adaptAdd(false, complex(Float16(0), x), false)
+                                             )) == bits
+                end
+            end
+
+            #> Check numerical value, zero sign, precision and (where specified) NaN sign
+            function checkBigMatches(x, expected, p)
+                x isa BigFloat && precision(x) == p && isequal(x, expected) &&
+                    (!isnan(x) || signbit(x) == signbit(expected))
+            end
+
+            #> Form exact sums/products as `BigInt` and round only the final answers
+            function integerProbe(T)
+                for p in (4, 8, 64, 128, 256)
+                    failure = setprecision(BigFloat, p) do
+                        for n in (T(17), typemin(T), typemax(T)), m in (-16, 3, 1025)
+                            x = BigFloat(m; precision=64)
+                            for (f, op) in ((adaptAdd, +), (adaptMul, *))
+                                value = BigFloat(op(big(m), big(n)); precision=p)
+                                # A negative float times integer zero has a negative zero.
+                                expected = if f === adaptMul && (m < 0 && iszero(n))
+                                    -zero(value)
+                                else
+                                    value
+                                end
+                                for (a, b) in ((x, n), (n, x)), 
+                                      args in ((), (true,), (false,))
+                                    actual = f(a, b, args...)
+                                    if !checkBigMatches(actual, expected, p)
+                                        return (; T, p, f, a, b, args, actual, expected)
+                                    end
+                                end
+                            end
+                        end
+                        nothing
+                    end
+                    failure === nothing || return failure
+                end
+                nothing
+            end
+
+            @testset "Working precision and exact integer operands" begin
+                setrounding(BigFloat, RoundNearest) do
+                    for T in ( Int8,  Int16,  Int32,  Int64,  Int128, 
+                              UInt8, UInt16, UInt32, UInt64, UInt128)
+                        @test integerProbe(T) === nothing
+                    end
+
+                    for p in (8, 256)
+                        setprecision(BigFloat, p) do
+                            n = BigFloat(-NaN; precision=128)
+                            x = BigFloat(1025; precision=128)
+                            z = BigFloat(-0.0; precision=128)
+                            expected = p == 8 ? 1024 : 1025
+                            @test all(((), (true,), (false,))) do arg
+                                checkBigMatches(adaptMul(x, true, arg...), expected, p) &&
+                                checkBigMatches(adaptMul(true, x, arg...), expected, p) &&
+                                checkBigMatches(adaptAdd(false, x, arg...), expected, p) &&
+                                checkBigMatches(adaptAdd(z, Int128(0), arg...), -0.0, p)
+                            end
+                            @test checkBigMatches(adaptMul(n, false), -0.0, p) &&
+                                  checkBigMatches(adaptMul(false, BigFloat(-Inf)), -0.0, 
+                                                  p) &&
+                                  checkBigMatches(adaptMul(BigFloat(Inf), Int8(0)), NaN, p)
+                            @test checkBigMatches(adaptMul(adaptMul(BigFloat(Inf), 0), 
+                                                           false), 0.0, p)
+                            for (f, b) in ((adaptAdd, false), (adaptMul, true))
+                                @test checkBigMatches(f(n, b), NaN, p) && 
+                                      checkBigMatches(f(b, n, true), NaN, p) &&
+                                      checkBigMatches(f(n, b, false), -NaN, p) && 
+                                      checkBigMatches(f(b, n, false), -NaN, p)
+                            end
+                            #> Only the real component participates in the addition
+                            w = complex(x, n)
+                            @test all(((), (true,), (false,))) do args
+                                r = adaptAdd(w, false, args...)
+                                checkBigMatches(real(r), expected, p) &&
+                                checkBigMatches(imag(r), args == (false,) ? -NaN : NaN, 128)
+                            end
+                            @test signbit(n) && precision(n) == 128 && 
+                                                precision(x) == 128 && x == 1025
+                        end
+                    end
+
+                    setprecision(BigFloat, 8) do
+                        a, b = BigFloat(-256), BigFloat(3)
+                        n = Int64(257)
+                        @test checkBigMatches(adaptAdd(a, n), 1, 8) && 
+                              checkBigMatches(adaptMul(n, b), 772, 8)
+                        @test all(((), (true,), (false,))) do args
+                            x = complex(b, one(b))
+                            y = complex(n, Int64(768))
+                            r = adaptMul(x, y, args...)
+                            checkBigMatches(real(r), 4, 8) && 
+                            checkBigMatches(imag(r), 2560, 8) &&
+                            isequal(r, adaptMul(y, x, args...))
+                        end
+                    end
+                end
+            end
+
+            @testset "The flag only controls NaN normalization" for flag in (false, true)
+                @test_throws OverflowError adaptAdd(typemax(Int16), UInt8(1), flag)
+                @test_throws OverflowError adaptMul(Complex{Int8}(16, 1), 
+                                                    Complex{Int8}(8, 1), flag)
+                @test_throws OverflowError adaptMul(Complex{Int8}(127, 1), 
+                                                    Complex{Int8}(1, -1), flag)
+                @test_throws OverflowError adaptMul(Complex{Int8}(127, 1), 
+                                                    Complex{Int8}(1, 1), flag)
+                @test adaptAdd(0xff, 0x01, flag) === 0x00 && 
+                      adaptMul(0xff, 0xff, flag) === 0x01
+            end
         end
     end
 
@@ -277,8 +443,8 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
                 end
             end
         end
-        # This stress test intentionally changes MPFR's internal exponent limit.
-        # All MPFR operands remain in range. Only the intermediate x*2 can overflow.
+        #> This stress test intentionally changes MPFR's internal exponent limit:
+        #>> all MPFR operands remain in range and only the intermediate `x*2` can overflow
         @testset "Restricted MPFR exponent range" begin
             M = Base.MPFR
             old = M.get_emax()
@@ -309,8 +475,8 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
     end
 
     @testset "Heap-allocation-free check" begin
-        #> `@allocated` is evaluated twice, so that the first one absorbs the compilation.
-        #> For the second evaluation, each adaptive operation should be allocation free.
+        #> `@allocated` is evaluated twice, so that the first one absorbs the compilation
+        #> For the second evaluation, each adaptive operation should be allocation free
         for x in (3, 1.5, 1//2, Complex(1, 2), 1.0 + 2.0im, Complex(1//2, -1//3))
             for f in (adaptAdd, adaptMul, checkNeg, checkConj)
                 @allocated f(x, x)

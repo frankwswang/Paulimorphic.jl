@@ -211,11 +211,18 @@ function checkEqual(num1::BigFloat, num2::Rational{<:Union{BitSInteger, BitUInte
 
     if ispow2(d) #> Exploit the binary representation of a finite floating-point number
         k = (UInt8∘trailing_zeros)(d) #> `2^k == d` where `1 <= k <= 127`
-        if precision(num1) <= precision(BigFloat) #> Check `num1 * 2^k == n`
-            ldexp(num1, k) == n
+
+        scaled = if precision(num1) <= precision(BigFloat)
+            ldexp(num1, k)
         else
-            setprecision(()->(ldexp(num1, k) == n), BigFloat, precision(num1))
-        end
+            setprecision(()->ldexp(num1, k), BigFloat, precision(num1))
+        end #> Compute `scaled = num1 * 2^k`
+
+        #> With a restricted MPFR exponent range, `x` can fit even if `x * 2^k`
+        #> overflows, so compare the original input exactly
+        isinf(scaled) && isfinite(num1) && (return (iszero∘cmp)(num1, num2))
+
+        scaled == n #> Generic fallback
     else
         false
     end

@@ -546,10 +546,10 @@ checkConj(num1::Real, num2::Real) = checkEqual(num1, num2)
 
 #>-- Reference(s) --<#
 #> [DOI] 10.1002/zamm.19740540106 (Improved Kahan--Babuska algorithm proposed by Neumaier)
-@inline function neumaierStep(x1::T, x2::T) where {T<:AbstractFloat}
+function neumaierStep(x1::T, x2::T) where {T<:AbstractFloat}
     total = x1 + x2
-    residue = ifelse(abs(x1) < abs(x2), (x2 - total) + x1, (x1 - total) + x2)
-    (total, residue)
+    hi, lo = ifelse(abs(x1) < abs(x2), (x2, x1), (x1, x2))
+    (total, (hi - total) + lo)
 end
 
 function neumaierStep(x1::FloatOrComplex{T}, x2::Complex{T}) where {T<:AbstractFloat}

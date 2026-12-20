@@ -490,6 +490,11 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
     end
 
     @testset "neumaierStep" begin
+        #> Check dispatch without risking a recursive call on older versions.
+        @test !applicable(neumaierStep, 1.0, 2f0)
+        @test !applicable(neumaierStep, 1f0, 2.0)
+        z = complex(1e16, 2.0)
+        @test neumaierStep(1.0, z) == neumaierStep(z, 1.0) == (z, complex(1.0))
         @test neumaierStep(1e16, 1.0) == (1e16, 1.0)
         @test neumaierStep(1.0, 1e16) == (1e16, 1.0)
         @test neumaierStep(ComplexF64(1e16, 1.0), ComplexF64(1.0, 1e16)) == 
@@ -510,8 +515,7 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
     end
 
     @testset "absorbResidue" begin
-        #> The residue is added unless it is zero (so that a signed zero stays intact) or 
-        #> not finite (which it only is when the naive sum is not finite either)
+        #> Ignore a zero or non-finite residue. Preserve the sign of a zero sum
         @test absorbResidue(0.0, 1.0) === 1.0
         @test absorbResidue(1.0, 2.0^-52) === 1.0 + 2.0^-52
         @test absorbResidue(-0.0, 0.0) === -0.0 && absorbResidue(0.0, -0.0) === 0.0
@@ -539,6 +543,23 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
         @test neumaierSum(ComplexF64[1e308 + 1.0im, 1e308 + 1e16im, -1e16im]) === 
               ComplexF64(Inf, 1.0)
         @test_throws ArgumentError neumaierSum(AbstractFloat[1.0, 2.0])
+        @test neumaierSum(Union{Float64, ComplexF64}[1.0, 2.0im]) == 1.0 + 2.0im
+        mixed = Union{Float64, ComplexF32}[16777217.0, -16777216.0]
+        @test_throws ArgumentError neumaierSum(mixed)
+        @test neumaierSum(ComplexF64, mixed) == complex(1.0)
+
+        @test_throws ArgumentError neumaierSum(Bool[])
+        @test_throws ArgumentError neumaierSum([complex(true, true)])
+        q = Rational(true)
+        @test_throws ArgumentError neumaierSum([q, q])
+        @test_throws ArgumentError neumaierSum([complex(q, q)])
+        @test_throws ArgumentError neumaierSum(Bool, [2])
+
+        vals = [BigFloat(1025; precision=64), BigFloat(-1024; precision=64)]
+        setprecision(BigFloat, 8) do
+            @test neumaierSum(vals) == neumaierSum(complex.(vals)) == 1
+            @test neumaierSum(i -> vals[i], BigFloat, eachindex(vals)) == 1
+        end
 
         @test neumaierSum(Float64, Iterators.filter(>(1), [0.5, 1.5])) == 1.5
         @test neumaierSum(Float64, skipmissing([1e16, missing, 1.0, -1e16])) == 1.0

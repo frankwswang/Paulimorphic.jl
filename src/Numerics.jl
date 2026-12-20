@@ -62,7 +62,7 @@ they must support `T(NaN)` as a canonical NaN.
 
 # Examples
 ```jldoctest
-julia> canonicalizeNaN(complex(-NaN, -0.0)) === complex(NaN, -0.0)
+julia> $(canonicalizeNaN|>repr)(complex(-NaN, -0.0)) === complex(NaN, -0.0)
 true
 ```
 """
@@ -95,7 +95,7 @@ result and handle overflow. This function adds no overflow checks.
 # Examples
 ```jldoctest
 julia> setprecision(BigFloat, 8) do
-           exactApply(+, BigFloat(-256), Int64(257)) == 1
+           $(exactApply|>repr)(+, BigFloat(-256), Int64(257)) == 1
        end
 true
 ```
@@ -127,16 +127,16 @@ resulting sum to the working precision. Adding an integer zero (including `false
 `BigFloat` preserves the sign of the floating-point operand if it is zero. The result is 
 returned at the working precision, which may lead to rounding.
 
-For other types of inputs, this function fall backs to calling `+(num1, num2)`.
+For other types of inputs, this function falls back to calling `+(num1, num2)`.
 
 # Reproducibility
 Under the assumption that the inputs (e.g., standard numeric types in Julia such as 
-`Float64`) follow the IEEE 754 standard (round to nearest, ties to even; gradual underflow
-) and Julia's default 
-[MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts)), the 
+`Float64`) follow the IEEE 754 standard (round to nearest, ties to even; gradual underflow)
+and use Julia's default
+[MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts), the
 result of this function is reproducible across hardware platforms for inputs of the same 
 concrete types and stored values. When `canonicalNaN=true`, each NaN component (via 
-`isnan`) of the returned value is canonicalized to have the same be bit patterns hardware 
+`isnan`) of the returned value is canonicalized to have the same bit pattern across hardware
 platforms as well. When `canonicalNaN=false`, such canonicalization is excluded from 
 the reproducibility guarantee. Subsequent computations that depend on these bit patterns 
 may therefore produce platform-dependent results. For user-defined numeric types, 
@@ -145,13 +145,13 @@ implementations.
 
 # Examples
 ```jldoctest
-julia> adaptAdd(0xff, 0x01)
+julia> $(adaptAdd|>repr)(0xff, 0x01)
 0x00
 
-julia> signbit(imag( adaptAdd(1.0, complex(2.0, -0.0)) ))
+julia> signbit(imag( $(adaptAdd|>repr)(1.0, complex(2.0, -0.0)) ))
 true
 
-julia> adaptAdd(typemax(Int8), Int8(1))
+julia> $(adaptAdd|>repr)(typemax(Int8), Int8(1))
 ERROR: OverflowError: 127 + 1 overflowed for type Int8
 [...]
 ```
@@ -199,38 +199,40 @@ const CONSTVAR!!strongZeroDocURL = "https://docs.julialang.org/en/v1/manual/math
 Return the product of `num1` and `num2` with adaptive overflow checking. For complex inputs 
 `a + b*im` and `c + d*im`, this function computes `a*c - b*d` and `a*d + b*c` with separate 
 scalar operations. When the inputs can be promoted to `$BitTInteger` (or 
-`$(Complex{<:BitTInteger})`), it will throw an `OverflowError` on any signed overflow appears 
-in the intermediate steps.
+`$(Complex{<:BitTInteger})`), it will throw an `OverflowError` if any intermediate signed
+operation overflows.
 
 For a `BigFloat` and a `$BitTInteger` input, this function uses the full stored 
 floating-point value and the exact integer value to perform multiplication, then rounds the 
 resulting product to the working precision. Multiplication by `false` returns a signed zero 
 even for `Inf` or `NaN`, following Julia's [strong-zero rule]($CONSTVAR!!strongZeroDocURL).
 
-For other types of inputs, this function fall backs to calling `*(num1, num2)`.
+For other types of inputs, this function falls back to calling `*(num1, num2)`.
 
 # Reproducibility
 The cross-platform guarantee and assumptions of [`adaptAdd`](@ref) also apply to this 
 function. Each floating-point product, sum and difference in complex multiplication
 rounds separately and no fused multiply-add operations are used. Similarly, 
-`canonicalNaN` determines whether the NaN components in the returned value is canonicalized.
+`canonicalNaN` determines whether the NaN components in the result are canonicalized.
 
 # Examples
 ```jldoctest
 julia> setprecision(BigFloat, 8) do
            x = BigFloat(1025; precision=64)
-           y = adaptMul(x, true)
+           y = $(adaptMul|>repr)(x, true)
            (y == 1024, precision(y))
        end
 (true, 8)
 
-julia> (iszero(adaptMul(BigFloat(Inf), false)), isnan(adaptMul(BigFloat(Inf), Int8(0))))
+julia> (iszero($(adaptMul|>repr)(BigFloat(Inf), false)),
+        isnan($(adaptMul|>repr)(BigFloat(Inf), Int8(0))))
 (true, true)
 
-julia> (adaptMul(adaptMul(0.0, Inf), false), adaptMul(-NaN, false))
+julia> ($(adaptMul|>repr)($(adaptMul|>repr)(0.0, Inf), false),
+        $(adaptMul|>repr)(-NaN, false))
 (0.0, -0.0)
 
-julia> adaptMul(Complex{Int8}(13, 3), Complex{Int8}(10, 1)) #> Exact result: `127 + 43im`
+julia> $(adaptMul|>repr)(Complex{Int8}(13, 3), Complex{Int8}(10, 1))
 ERROR: OverflowError: 13 * 10 overflowed for type Int8
 [...]
 ```
@@ -288,7 +290,7 @@ adaptMul(num2, num1, canonicalNaN)
 
 Negate `num` with adaptive overflow checking. Specifically, throw `OverflowError` on 
 negating the minimum value of a fixed-width signed integer; for complex numbers made of 
-such integers, each component is checked. For other types of `num` the function fallbacks 
+such integers, each component is checked. For other types of `num` the function falls back
 to calling `-(num)`.
 """
 function adaptNeg(num::T) where {T<:RealOrComplex}
@@ -321,7 +323,7 @@ end
 """
     condNeg(num::Union{Complex, Real}, flag::Bool) -> Union{Complex, Real}
 
-Call `[adaptNeg(num)](@ref `adaptNeg`)` when `flag` is `true`; otherwise, return `num`.
+Call [`adaptNeg(num)`](@ref `adaptNeg`) when `flag` is `true`. Otherwise return `num`.
 """
 function condNeg(num::T, flag::Bool) where {T<:RealOrComplex}
     if T <: ComplexBitTInteger && (isconcretetype∘real)(T) && !(T <: Complex{Bool})
@@ -354,23 +356,23 @@ one input being `NaN` always results in `false`.
 
 # Reproducibility
 Under the assumption that the inputs (e.g., standard numeric types in Julia such as 
-`Float64`) follow the IEEE 754 standard (round to nearest, ties to even; gradual underflow
-) and Julia's default 
-[MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts)), the 
+`Float64`) follow the IEEE 754 standard (round to nearest, ties to even; gradual underflow)
+and use Julia's default
+[MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts), the
 result of this function is reproducible across hardware platforms for inputs of the same 
-concrete types and stored values. This reproducibility excludes the exact bit patterns of 
-`NaN` results.
+concrete types and stored values.
 
 # Examples
 ```jldoctest
 julia> let x = BigFloat(1025; precision=64)
            setprecision(BigFloat, 8) do
-               (checkEqual(x, 1024//1), checkEqual(x, 1025//1))
+               ($(checkEqual|>repr)(x, 1024//1), $(checkEqual|>repr)(x, 1025//1))
            end
        end
 (false, true)
 
-julia> (checkEqual(-0.0, 0.0), checkEqual(NaN, NaN), checkEqual(Inf, 1//0))
+julia> ($(checkEqual|>repr)(-0.0, 0.0), $(checkEqual|>repr)(NaN, NaN),
+        $(checkEqual|>repr)(Inf, 1//0))
 (true, false, true)
 ```
 """
@@ -418,7 +420,7 @@ checkEqual(num1::Real, num2::Real) = (num1 == num2)
     checkNeg(num1::Union{Complex, Real}, num2::Union{Complex, Real}) -> Bool
 
 Return `true` if the corresponding real and imaginary parts of `num1` and `num2` are 
-(mathematically) additive inverse. In the case where `iszero(num1 + num2)` is achieved 
+(mathematically) additive inverses. If `iszero(num1 + num2)` is achieved
 through fixed-width integer wraparounds, this function still returns `false`. When one 
 input is `Inf`, it only returns `true` when the other one is `-Inf`, and having one input 
 being `NaN` always results in `false`.
@@ -429,10 +431,10 @@ component of the inputs.
 
 # Examples
 ```jldoctest
-julia> (checkNeg(0xff, 0x01), checkNeg(typemin(Int8), 0x80))
+julia> ($(checkNeg|>repr)(0xff, 0x01), $(checkNeg|>repr)(typemin(Int8), 0x80))
 (false, true)
 
-julia> checkNeg(complex(1, 2), complex(-1, -2))
+julia> $(checkNeg|>repr)(complex(1, 2), complex(-1, -2))
 true
 ```
 """
@@ -505,7 +507,7 @@ checkNeg(num1::Complex, num2::Real) = checkNeg(num2, num1)
 
 Return `true` if the real parts of `num1` and `num2` are equal under [`checkEqual`](@ref) 
 and their imaginary parts are opposites under [`checkNeg`](@ref). For two real inputs this 
-method fallbacks to calling `checkEqual(num1, num2)`.
+method falls back to calling `checkEqual(num1, num2)`.
 
 # Reproducibility
 The cross-platform guarantee and assumptions of `checkEqual` apply to each component of the 
@@ -513,10 +515,10 @@ inputs.
 
 # Examples
 ```jldoctest
-julia> checkConj(complex(1, 2), complex(1.0, -2.0))
+julia> $(checkConj|>repr)(complex(1, 2), complex(1.0, -2.0))
 true
 
-julia> checkConj(complex(0x00, 0xff), complex(0x00, 0x01))
+julia> $(checkConj|>repr)(complex(0x00, 0xff), complex(0x00, 0x01))
 false
 ```
 """

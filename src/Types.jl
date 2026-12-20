@@ -36,6 +36,8 @@ const BitSInteger = Union{Int8, Int16, Int32, Int64, Int128}
 
 const BitTInteger = Union{BitSInteger, BitUInteger, Bool} #> Bit-type integer
 
+const IEEE754Float = Union{Float16, Float32, Float64}
+
 const SameTypePair{T} = Pair{T, T}
 
 const MissingOr{T} = Union{Missing, T}

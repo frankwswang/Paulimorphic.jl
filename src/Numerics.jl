@@ -635,7 +635,7 @@ neumaierSum(T, arr)
 
 Return the absolute value of `c`. For fixed-width floating-point components, this function 
 uses an [unfused error-mitigated method](https://doi.org/10.48550/arXiv.1904.09481). For
-`BigFloat`, it computes the magnitude from the stored components and round the result to
+`BigFloat`, it computes the magnitude from the stored components and rounds the result to
 the working precision. For an abstract component type, it promotes the stored components
 first. For standard numeric types with identical stored values that follow the IEEE 754 
 standard (round to nearest, ties to even; gradual underflow) and are under the same MPFR 
@@ -646,27 +646,26 @@ infinite (verified by `isinf`), in which case positive infinity is returned.
 Otherwise, a `DomainError` is thrown if any input component is NaN.
 """
 function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:AbstractFloat}
-    isconcretetype(T) || (return evalMagnitude(Complex(reim(c)...), allowNaN))
-    comps = real(c), imag(c)
+    comps = reim(c)
+
+    isconcretetype(T) || (return evalMagnitude(Complex(comps...), allowNaN))
     if !allowNaN
         for (str, comp) in zip(("real", "imag"), comps)
             isnan(comp) && throw(DomainError(comp, "`$str(c)` is disallowed to be `NaN`."))
         end
     end
+    T <: BigFloat && (return hypot(comps...)) #> specialized path for `BigFloat`
 
-    T === BigFloat && (return hypot(comps...)) #> specialized path for `BigFloat`
-    any(isinf, comps) && (return T(Inf))       #> Early exit 1 to comply with IEEE-754
+    x, y = map(abs, comps)
+    x, y = ifelse(x<y, (y, x), (x, y))        #> Ensure `x >= y` unless either is `NaN`
+    (isinf(x) | isinf(y)) && (return T(Inf))  #> Early exit 1 to comply with IEEE-754
+    iszero(y) && (return x)                   #> Early exit 2
+    isnan( x) && (return x)                   #> Early exit 3
+    isnan( y) && (return y)                   #> Early exit 4
 
-    x, y = abs.(comps)
-    x < y && ((x, y) = (y, x))                 #> Ensure `x >= y` unless either is `NaN`
-
-    iszero(y) && (return x)                    #> Early exit 2
-    isnan( x) && (return x)                    #> Early exit 3
-    isnan( y) && (return y)                    #> Early exit 4
-
-    #> Rounding a subnormal cutoff (rhs in the condition) upward can make it equal to `y` 
+    #> Rounding up a subnormal cutoff (rhs in the condition) can make it equal to `y` 
     #> even when its exact value is less than `y`. Replacing `<=` with `<` is sufficient to 
-    #> resolve this issue for `T<:Union{Float16, FLoat32, FLoat64}`.
+    #> resolve this issue for `T<:IEEE754Float`.
     (y < x * sqrt( eps(T) / T(2) )) && (return x)
 
     if !(T <: Float32) && promote_type(T, Float32) == Float32
@@ -677,29 +676,28 @@ function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:AbstractFlo
         scale = eps(T) * sqrt(minT)     #> Rescale to avoid overflow/underflow
 
         if x > sqrt(floatmax(T)/2)
-            x *= scale
-            y *= scale
-            factor = inv(scale)
+            evalMagnitudeCore(x*scale, y*scale) * inv(scale)
         elseif y < sqrt(minT)
-            x /= scale
-            y /= scale
-            factor = scale
+            invScale = inv(scale)
+            evalMagnitudeCore(x*invScale, y*invScale) * scale
         else
-            factor = one(T)
+            evalMagnitudeCore(x, y)
         end
-
-        h = sqrt(x*x + y*y)
-
-        if h <= 2y
-            delta = h - y
-            correction = x*(2delta - x) + (delta - 2(x-y))*delta
-        else
-            delta = h - x
-            correction = 2delta*(x - 2y) + (4delta - y)*y + delta*delta
-        end
-
-        (h - correction/(2h)) * factor
     end
+end
+
+function evalMagnitudeCore(x::AbstractFloat, y::AbstractFloat)
+    h = sqrt(x*x + y*y)
+
+    if h <= 2y
+        delta = h - y
+        correction = x*(2delta - x) + (delta - 2(x-y))*delta
+    else
+        delta = h - x
+        correction = 2delta*(x - 2y) + (4delta - y)*y + delta*delta
+    end
+
+    h - correction/(2h)
 end
 
 function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:Real}
@@ -710,7 +708,8 @@ end
 
 function evalMagnitude(c::AbstractFloat, allowNaN::Bool=true)
     !allowNaN && isnan(c) && throw(DomainError(c, "NaN is disallowed."))
-    c isa BigFloat ? hypot(c, zero(c)) : abs(c)
+    #> Round the nonnegative magnitude once at the working precision
+    c isa BigFloat ? (signbit(c) ? -c : BigFloat(c)) : abs(c)
 end
 
 evalMagnitude(c::Real, allowNaN::Bool=true) = evalMagnitude(float(c), allowNaN)
@@ -747,10 +746,7 @@ function extendType(::Type{C}, ::Type{T}) where {C<:SignedReal, T<:SignedReal}
     for (sym, t) in zip((:C, :T), (C, T))
         isconcretetype(t) || throw(ArgumentError("`$sym=$t` must be a concrete type."))
     end
-
-    bl1 = C <: AbstractFloat
-    bl2 = T <: AbstractFloat
-    if (bl1 && bl2) || (!bl1 && !bl2)
+    if (C <: AbstractFloat) == (T <: AbstractFloat)
         promote_type(C, T)
     else
         T

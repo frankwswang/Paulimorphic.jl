@@ -552,11 +552,17 @@ checkConj(num1::Real, num2::Real) = checkEqual(num1, num2)
     (total, residue)
 end
 
-function neumaierStep(x1::FloatOrComplex{T}, x2::FloatOrComplex{T}) where {T<:AbstractFloat}
+function neumaierStep(x1::FloatOrComplex{T}, x2::Complex{T}) where {T<:AbstractFloat}
     rTotal, rResidue = neumaierStep(real(x1), real(x2))
-    iTotal, iResidue = neumaierStep(imag(x1), imag(x2))
+    iTotal, iResidue = if x1 isa AbstractFloat
+        imag(x2), zero(T)
+    else
+        neumaierStep(imag(x1), imag(x2))
+    end
     (Complex(rTotal, iTotal), Complex(rResidue, iResidue))
 end
+
+neumaierStep(x1::Complex{T}, x2::T) where {T<:AbstractFloat} = neumaierStep(x2, x1)
 
 
 function neumaierAdd(total::C, val::C, residue::C=zero(C)) where {C<:FloatOrComplex}

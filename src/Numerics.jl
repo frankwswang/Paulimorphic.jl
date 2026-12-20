@@ -720,8 +720,12 @@ evalMagnitude(c::Real, allowNaN::Bool=true) = evalMagnitude(float(c), allowNaN)
 
 Return `promote_type(C, T)` if both types are floating-point or both are exact, and
 `T` otherwise. For a complex input type, apply this rule to the component type and
-return the corresponding complex type. Both `C` and `T` must be concrete. Using the 
-returned `BigFloat` to convert values may round them at the working precision.
+return the corresponding complex type. Both `C` and `T` must be concrete.
+
+For built-in signed integer and rational types (including `BigInt` and
+`Rational{BigInt}`) and fixed-width floating-point types (`Float16`, `Float32`,
+and `Float64`), the returned type can losslessly represent every finite value of `T`. Using 
+the returned `BigFloat` to convert values may round them at the working precision.
 
 # Examples
 ```jldoctest

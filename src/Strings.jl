@@ -599,9 +599,9 @@ phases absorbed are merged to form a single term. Specifically, the term's coeff
 is accumulated from the phase-included coefficients associated with all these effectively 
 equal strings. The accumulation is carried out at the precision level of 
 `$(extendType|>repr)(T, complex(C))`. For floating-point precisions, the accumulation is 
-realized by [Neumaier summation](https://doi.org/10.1002/zamm.19740540106) and then 
-converted to `Complex{T}`. For exact coefficient types (e.g., `Rational`), the accumulation 
-is carried out by exact addition. Within each sub-multiset of equal strings, the 
+realized by [Neumaier summation](https://doi.org/10.1002/zamm.19740540106), and then the 
+coefficient is converted to `Complex{T}`. For exact coefficient types (e.g., `Rational`), 
+the accumulation uses exact addition. Within each sub-multiset of equal strings, the 
 coefficients are accumulated in a fixed order determined by their values (not by their 
 positions in `coeffs`), so the constructed `res` depends only on the multiset of input 
 terms and not on the order in which they are listed. Finally, the Pauli terms in a 
@@ -708,7 +708,7 @@ struct PauliSum{T<:SignedReal} <: DiscreteOperator
         else
             nSite = maximum(countSites, strs)
             for i in 1:inputSize; sBuffer[begin+i-1] = PauliStr(strs[begin+i-1], nSite) end
-            extC = extendType(T, complex(C)) #> Ensure no data loss when building the buffer
+            extC = extendType(T, complex(C)) #> Choose the accumulation type
             cBuffer = Memory{extC}(undef, inputSize)
             dumpTo!(cBuffer, coeffs)
 

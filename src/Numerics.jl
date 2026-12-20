@@ -582,7 +582,11 @@ neumaierAdd(total::C, val::C, residue::C=zero(C)) where {C<:RealOrComplex} =
 #> is canonicalized.
 function absorbResidue(naiveSum::T, sumResidue::T) where {T<:AbstractFloat}
     isSkipped = iszero(sumResidue) | !isfinite(sumResidue)
-    canonicalizeNaN(ifelse(isSkipped, naiveSum, naiveSum + sumResidue))
+    if T <: BigFloat
+        canonicalizeNaN(isSkipped ? naiveSum : naiveSum + sumResidue)
+    else
+        canonicalizeNaN(ifelse(isSkipped, naiveSum, naiveSum + sumResidue))
+    end
 end
 
 absorbResidue(naiveSum::C, sumResidue::C) where {C<:Complex{<:AbstractFloat}} = 

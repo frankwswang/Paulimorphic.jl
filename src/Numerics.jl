@@ -718,8 +718,10 @@ evalMagnitude(c::Real, allowNaN::Bool=true) = evalMagnitude(float(c), allowNaN)
     extendType(::Type{C}, ::Type{Complex{T}}) where {C<:SignedReal, T<:SignedReal} -> 
     Type
 
-Return a new data type `E::Type` that is always at least as accurate as `T` (hence can 
-losslessly represent `T`) based on a core type `C`.
+Return `promote_type(C, T)` if both types are floating-point or both are exact, and
+`T` otherwise. For a complex input type, apply this rule to the component type and
+return the corresponding complex type. Both `C` and `T` must be concrete. Using the 
+returned `BigFloat` to convert values may round them at the working precision.
 
 # Examples
 ```jldoctest
@@ -734,6 +736,10 @@ Rational{Int16}
 ```
 """
 function extendType(::Type{C}, ::Type{T}) where {C<:SignedReal, T<:SignedReal}
+    for (sym, t) in zip((:C, :T), (C, T))
+        isconcretetype(t) || throw(ArgumentError("`$sym=$t` must be a concrete type."))
+    end
+
     bl1 = C <: AbstractFloat
     bl2 = T <: AbstractFloat
     if (bl1 && bl2) || (!bl1 && !bl2)

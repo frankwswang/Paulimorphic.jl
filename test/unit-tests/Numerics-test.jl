@@ -1,4 +1,5 @@
 using Test
+using Paulimorphic: @pauli_str, PauliSum, countStrings, curtail
 using Paulimorphic: neumaierStep, neumaierAdd, neumaierSum, evalMagnitude, extendType
 using Paulimorphic: adaptAdd, adaptMul, adaptConj, adaptNeg, condNeg, toBitIntData
 using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
@@ -647,6 +648,9 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
     end
 
     @testset "extendType" begin
+        @test_throws ArgumentError extendType(AbstractFloat, Float32)
+        @test_throws ArgumentError extendType(Int, Signed)
+        @test_throws ArgumentError extendType(Float64, Complex{AbstractFloat})
         #> Same category (both floating-point or both exact): promoted; otherwise, `T`
         @test extendType(Float32, Float64) === extendType(Float64, Float32) === Float64
         @test extendType(Int16, Rational{Int8}) === Rational{Int16}

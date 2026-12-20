@@ -629,20 +629,20 @@ neumaierSum(T, arr)
 """
     evalMagnitude(c::Union{Complex{T}, T}, allowNaN::Bool=true) where {T<:Real} -> float(T)
 
-Return the absolute value of `c` using an 
-[unfused error-mitigated method](https://doi.org/10.48550/arXiv.1904.09481). 
-Unlike [`Base.abs`](https://docs.julialang.org/en/v1/base/math/#Base.abs), this method only 
-relies on IEEE-754 defined operations separately (with correct rounding behaviors) for 
-the standard numeric types in Julia (e.g., `Float64`, `Int`). Therefore, if no 
-[type piracy](https://docs.julialang.org/en/v1/manual/style-guide/#avoid-type-piracy) is 
-committed for those numeric types, the returned values are bitwise reproducible across 
-different hardware platforms, except potentially for the bit patterns of `NaN` results.
+Return the absolute value of `c`. For fixed-width floating-point components, this function 
+uses an [unfused error-mitigated method](https://doi.org/10.48550/arXiv.1904.09481). For
+`BigFloat`, it computes the magnitude from the stored components and round the result to
+the working precision. For an abstract component type, it promotes the stored components
+first. For standard numeric types with identical stored values that follow the IEEE 754 
+standard (round to nearest, ties to even; gradual underflow) and are under the same MPFR 
+settings, the result is bitwise reproducible across platforms except for NaN values.
 
 When `allowNaN=true`, NaN inputs propagate to the result unless another component is 
 infinite (verified by `isinf`), in which case positive infinity is returned.
 Otherwise, a `DomainError` is thrown if any input component is NaN.
 """
 function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:AbstractFloat}
+    isconcretetype(T) || (return evalMagnitude(Complex(reim(c)...), allowNaN))
     comps = real(c), imag(c)
     if !allowNaN
         for (str, comp) in zip(("real", "imag"), comps)
@@ -650,16 +650,20 @@ function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:AbstractFlo
         end
     end
 
-    any(isinf, comps) && (return T(Inf)) #> Early exit 1 to comply with IEEE-754
+    T === BigFloat && (return hypot(comps...)) #> specialized path for `BigFloat`
+    any(isinf, comps) && (return T(Inf))       #> Early exit 1 to comply with IEEE-754
 
     x, y = abs.(comps)
-    x < y && ((x, y) = (y, x))           #> Ensure `x >= y` unless either is `NaN`
+    x < y && ((x, y) = (y, x))                 #> Ensure `x >= y` unless either is `NaN`
 
-    iszero(y) && (return x)              #> Early exit 2
-    isnan( x) && (return x)              #> Early exit 3
-    isnan( y) && (return y)              #> Early exit 4
+    iszero(y) && (return x)                    #> Early exit 2
+    isnan( x) && (return x)                    #> Early exit 3
+    isnan( y) && (return y)                    #> Early exit 4
 
-    y <= x * sqrt(eps(T)/2) && (return x) #> Widely varying operands
+    #> Rounding a subnormal cutoff (rhs in the condition) upward can make it equal to `y` 
+    #> even when its exact value is less than `y`. Replacing `<=` with `<` is sufficient to 
+    #> resolve this issue for `T<:Union{Float16, FLoat32, FLoat64}`.
+    (y < x * sqrt( eps(T) / T(2) )) && (return x)
 
     if !(T <: Float32) && promote_type(T, Float32) == Float32
         xW, yW = Float32(x), Float32(y) #> Avoid infinite `scale`
@@ -695,13 +699,14 @@ function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:AbstractFlo
 end
 
 function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:Real}
+    isconcretetype(T) || (return evalMagnitude(Complex(reim(c)...), allowNaN))
     coreT::Type{<:AbstractFloat} = float(T)
     evalMagnitude(Complex(coreT(c|>real), coreT(c|>imag)), allowNaN)
 end
 
 function evalMagnitude(c::AbstractFloat, allowNaN::Bool=true)
     !allowNaN && isnan(c) && throw(DomainError(c, "NaN is disallowed."))
-    abs(c)
+    c isa BigFloat ? hypot(c, zero(c)) : abs(c)
 end
 
 evalMagnitude(c::Real, allowNaN::Bool=true) = evalMagnitude(float(c), allowNaN)

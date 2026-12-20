@@ -577,6 +577,45 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
         @test evalMagnitude(ComplexF64(3, 4)) == evalMagnitude(ComplexF64(-4, 3)) == 5
         @test evalMagnitude(ComplexF64(-2.0, 0)) == evalMagnitude(ComplexF64(0, -2.0)) == 2
         @test evalMagnitude(ComplexF64(0, 0)) == 0.0
+        @test evalMagnitude(Complex{AbstractFloat}(3f0, 4.0)) == 5.0
+        @test evalMagnitude(Complex{Real}(3, 4.0)) == 5.0
+
+        #> A cutoff rounded up to a subnormal component must not hide its contribution.
+        for (T, nx, ny) in ((Float16, 2016, 45), (Float32, 16777215, 4096),
+                            (Float64, 9007199254740991, 94906266))
+            u = nextfloat(zero(T))
+            x, y = T(nx)*u, T(ny)*u
+            @test y == x * sqrt(eps(T)/2)
+            @test evalMagnitude(complex(x, prevfloat(y))) == x
+            @test evalMagnitude(complex(x, y)) == nextfloat(x)
+        end
+
+        #> Each exact magnitude lies strictly between x and x + 1/2, with eps(x) == 1.
+        #> Allow either neighbor here. Correct rounding would require x in all three cases.
+        for z in (ComplexF16(1903, 43.625), ComplexF32(3001^2, 3001),
+                  ComplexF64(67_108_865.0^2, 67_108_865))
+            x = real(z)
+            @test x <= evalMagnitude(z) <= nextfloat(x)
+            #> More rigorous requirement: `@test evalMagnitude(z) == x`
+        end
+
+        setprecision(BigFloat, 8) do
+            y = BigFloat(20; precision=64)
+            for n in (257, -257)
+                x = BigFloat(n; precision=64)
+                z = complex(x, y)
+                @test evalMagnitude(x) == evalMagnitude(complex(x)) == 256
+                @test precision(evalMagnitude(x)) == 8
+                @test evalMagnitude(z) == evalMagnitude(complex(y, x)) == 258
+                @test precision(evalMagnitude(z)) == 8
+                h = PauliSum([pauli"X"], [z])
+                @test countStrings(curtail(h, 256)) == 1
+            end
+            z = complex(BigFloat(Inf), BigFloat(NaN))
+            @test evalMagnitude(z) == Inf
+            @test_throws DomainError evalMagnitude(z, false)
+            @test_throws DomainError evalMagnitude(BigFloat(NaN), false)
+        end
 
         #> `Inf` and `NaN` handling
         @test evalMagnitude(ComplexF64(Inf, NaN)) == Inf

@@ -585,7 +585,9 @@ function absorbResidue(naiveSum::T, sumResidue::T) where {T<:AbstractFloat}
     if T <: BigFloat
         canonicalizeNaN(isSkipped ? naiveSum : naiveSum + sumResidue)
     else
-        canonicalizeNaN(ifelse(isSkipped, naiveSum, naiveSum + sumResidue))
+        res = canonicalizeNaN(naiveSum)
+        #> Only consider residue contribution when the naive sum is not NaN
+        ifelse(isnan(res), res, ifelse(isSkipped, naiveSum, naiveSum + sumResidue))
     end
 end
 

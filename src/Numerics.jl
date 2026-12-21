@@ -653,8 +653,7 @@ function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:AbstractFlo
         if !allowNaN && (isnan(x) | isnan(y))
             throw(ArgumentError("`c=$c` cannot have any NaN component."))
         end
-        #> Early `Inf` exit is to comply with IEEE-754
-        (isinf(x) | isinf(y)) ? T(Inf) : evalHypotenuse(x, y)
+        iszero(y) ? evalMagnitude(x, true) : evalHypotenuse(x, y)
     else
         evalMagnitude(Complex(x, y), allowNaN)
     end
@@ -662,37 +661,41 @@ end
 
 evalHypotenuse(x::BigFloat, y::BigFloat) = hypot(x, y)
 
-function evalHypotenuse(x::Float16, y::Float16) #> Specialized method for `Float16`
+function evalHypotenuse(x::T, y::T) where {T<:AbstractFloat}
+    #> Early `Inf` exit is to comply with IEEE-754
+    (isinf(x) | isinf(y)) ? T(Inf) : evalHypotenuseCore(x, y)
+end
+
+function evalHypotenuseCore(x::Float16, y::Float16) #> Specialized method for `Float16`
     xW, yW = Float32(x), Float32(y)
     Float16(sqrt(xW*xW + yW*yW))
 end
 
-function evalHypotenuse(x::T, y::T) where {T<:AbstractFloat}
+function evalHypotenuseCore(x::T, y::T) where {T<:AbstractFloat}
     x, y = abs(x), abs(y)
     x, y = ifelse(x<y, (y, x), (x, y)) #> Ensure `x >= y` unless either is `NaN`
-    iszero(y) && (return x)            #> Early exit 2
-    isnan( x) && (return x)            #> Early exit 3
-    isnan( y) && (return y)            #> Early exit 4
 
-    #> Rounding up a subnormal cutoff (rhs in the condition) can make it equal to `y` 
-    #> even when its exact value is less than `y`. Replacing `<=` with `<` is sufficient to 
-    #> resolve this issue for `T<:IEEE754Float`.
-    (y < x * sqrt( eps(T) / T(2) )) && (return x)
+    #> Rounding up a cutoff (rhs in the condition) can make it equal to `y` even when its 
+    #> exact value is less than `y`. Replacing `<=` with `<` can resolve this issue.
+    (y < x * sqrt( eps(T) / T(2) )) && (return x) #> Early exit 1
+
+    isnan( x) && (return x)                       #> Early exit 2
+    isnan( y) && (return y)                       #> Early exit 3
 
     minT = floatmin(T)
     scale = eps(T) * sqrt(minT)     #> Rescale to avoid overflow/underflow
 
     if x > sqrt(floatmax(T)/2)
-        evalHypotenuseCore(x*scale, y*scale) * inv(scale)
+        correctHypotError(x*scale, y*scale) * inv(scale)
     elseif y < sqrt(minT)
         invScale = inv(scale)
-        evalHypotenuseCore(x*invScale, y*invScale) * scale
+        correctHypotError(x*invScale, y*invScale) * scale
     else
-        evalHypotenuseCore(x, y)
+        correctHypotError(x, y)
     end
 end
 
-function evalHypotenuseCore(x::T, y::T) where {T<:AbstractFloat}
+function correctHypotError(x::T, y::T) where {T<:AbstractFloat}
     h = sqrt(x*x + y*y)
     delta1 = h - y
     correction1 = x*(2delta1 - x) + (delta1 - 2(x-y))*delta1

@@ -111,23 +111,25 @@ function exactApply(op::F, lObj::BigFloat, rObj::BitTInteger) where {F}
 end
 
 
+#> Adaptive constructor for `Complex` that allows mixed-type components
+function genComplex(::Val{B}, x::T1, y::T2) where {B, T1<:Real, T2<:Real}
+    (B::Bool) ? Complex(x, y) : Complex{Union{T1, T2}}(x, y)
+end
+
+
 """
     adaptAdd(num1::Union{Complex, Real}, num2::Union{Complex, Real}, 
              canonicalNaN::Bool=true) -> Union{Complex, Real}
 
 Return the sum of `num1` and `num2` with adaptive overflow checking. For inputs that can be 
 promoted to `$BitTInteger` (or `$(Complex{<:BitTInteger})`), this function will throw an 
-`OverflowError` on signed overflow during the addition. For a `Real` and a `Complex` input, 
-only the real parts are added, and the imaginary part is carried through the result 
-constructor.
-
-For a `BigFloat` and a `$BitTInteger` input, this function uses the full stored 
-floating-point value and the exact integer value to perform addition, then rounds the 
-resulting sum to the working precision. Adding an integer zero (including `false`) to a 
-`BigFloat` preserves the sign of the floating-point operand if it is zero. The result is 
-returned at the working precision, which may lead to rounding.
-
-For other types of inputs, this function falls back to calling `+(num1, num2)`.
+`OverflowError` on signed overflow during the addition. For a `BigFloat` and a 
+`$BitTInteger` input, this function uses the full stored floating-point value and the exact 
+integer value to perform addition, then rounds the resulting sum to the working precision. 
+Adding an integer zero (including `false`) to a `BigFloat` preserves the sign of the 
+floating-point operand if it is zero. The result is returned at the working precision, 
+which may lead to rounding. For a `Real` and a `Complex` input, only the real parts are 
+added. For other types of inputs, this function falls back to calling `+(num1, num2)`.
 
 # Reproducibility
 Under the assumption that the inputs (e.g., standard numeric types in Julia such as 
@@ -143,6 +145,10 @@ may therefore produce platform-dependent results. For user-defined numeric types
 reproducibility of this function additionally depends on their arithmetic and conversion 
 implementations.
 
+!!! note "Promotion rule for complex component"
+If a `Complex` input has a nonconcrete component type, the result retains the individual 
+types of the computed parts. Otherwise, the complex constructor promotes the parts as usual.
+
 # Examples
 ```jldoctest
 julia> $(adaptAdd|>repr)(0xff, 0x01)
@@ -156,10 +162,11 @@ ERROR: OverflowError: 127 + 1 overflowed for type Int8
 [...]
 ```
 """
-function adaptAdd(num1::Complex, num2::Complex, canonicalNaN::Bool=true)
-    rPart = adaptAdd(real(num1), real(num2), false)
-    iPart = adaptAdd(imag(num1), imag(num2), false)
-    res = Complex(rPart, iPart)
+function adaptAdd(num1::Complex{T1}, num2::Complex{T2}, canonicalNaN::Bool=true
+                  ) where {T1<:Real, T2<:Real}
+    x12 = adaptAdd(real(num1), real(num2), false)
+    y12 = adaptAdd(imag(num1), imag(num2), false)
+    res = genComplex(Val(isconcretetype(T1) && isconcretetype(T2)), x12, y12)
     canonicalNaN ? canonicalizeNaN(res) : res
 end
 
@@ -180,8 +187,9 @@ end
 adaptAdd(num1::BitTInteger, num2::BigFloat, canonicalNaN::Bool=true) = 
 adaptAdd(num2, num1, canonicalNaN)
 
-function adaptAdd(num1::Real, num2::Complex, canonicalNaN::Bool=true)
-    res = Complex(adaptAdd(num1, real(num2), false), imag(num2))
+function adaptAdd(num1::Real, num2::Complex{T}, canonicalNaN::Bool=true) where {T<:Real}
+    x12 = adaptAdd(num1, real(num2), false)
+    res = genComplex(Val(isconcretetype(T)), x12, imag(num2))
     canonicalNaN ? canonicalizeNaN(res) : res
 end
 
@@ -196,11 +204,11 @@ const CONSTVAR!!strongZeroDocURL = "https://docs.julialang.org/en/v1/manual/math
     adaptMul(num1::Union{Complex, Real}, num2::Union{Complex, Real}, 
              canonicalNaN::Bool=true) -> Union{Complex, Real}
 
-Return the product of `num1` and `num2` with adaptive overflow checking. For complex inputs 
-`a + b*im` and `c + d*im`, this function computes `a*c - b*d` and `a*d + b*c` with separate 
-scalar operations. When the inputs can be promoted to `$BitTInteger` (or 
+Return the product of `num1` and `num2` with adaptive overflow checking. For `Complex` 
+inputs `a + b*im` and `c + d*im`, this function computes `a*c - b*d` and `a*d + b*c` with 
+separate scalar operations. When the inputs can be promoted to `$BitTInteger` (or 
 `$(Complex{<:BitTInteger})`), it will throw an `OverflowError` if any intermediate signed
-operation overflows.
+operation overflows. The result type follows the same promotion rule as [`adaptAdd`](@ref).
 
 For a `BigFloat` and a `$BitTInteger` input, this function uses the full stored 
 floating-point value and the exact integer value to perform multiplication, then rounds the 
@@ -250,7 +258,7 @@ function adaptMul(num1::Complex{T1}, num2::Complex{T2}, canonicalNaN::Bool=true
     end
     y = adaptAdd(adaptMul(x1, y2, false), adaptMul(y1, x2, false), false)
 
-    res = Complex(x, y)
+    res = genComplex(Val(isconcretetype(T1) && isconcretetype(T2)), x, y)
     canonicalNaN ? canonicalizeNaN(res) : res
 end
 
@@ -275,9 +283,10 @@ end
 adaptMul(num1::BitTInteger, num2::BigFloat, canonicalNaN::Bool=true) = 
 adaptMul(num2, num1, canonicalNaN)
 
-function adaptMul(num1::Real, num2::Complex, canonicalNaN::Bool=true)
-    x2, y2 = reim(num2)
-    res = Complex(adaptMul(num1, x2, false), adaptMul(num1, y2, false))
+function adaptMul(num1::Real, num2::Complex{T}, canonicalNaN::Bool=true) where {T<:Real}
+    x12 = adaptMul(num1, real(num2), false)
+    y12 = adaptMul(num1, imag(num2), false)
+    res = genComplex(Val(isconcretetype(T)), x12, y12)
     canonicalNaN ? canonicalizeNaN(res) : res
 end
 
@@ -288,16 +297,17 @@ adaptMul(num2, num1, canonicalNaN)
 """
     adaptNeg(num::Union{Complex, Real}) -> Union{Complex, Real}
 
-Negate `num` with adaptive overflow checking. Specifically, throw `OverflowError` on 
-negating the minimum value of a fixed-width signed integer; for complex numbers made of 
-such integers, each component is checked. For other types of `num` the function falls back
-to calling `-(num)`.
+Negate `num`, throwing an `OverflowError` when negating the minimum value of a fixed-width
+signed integer. For a `Complex` input, this overflow check applies to all its components, 
+even when the declared component type is nonconcrete (in which case the result retains the
+individual types of the negated parts).
 """
 function adaptNeg(num::T) where {T<:RealOrComplex}
     if T <: BitSInteger
         Base.Checked.checked_neg(num)
-    elseif T <: ComplexBitTInteger
-        Complex(adaptNeg( real(num) ), adaptNeg( imag(num) ))
+    elseif T <: Complex && let C=real(T); (C <: BitTInteger || !isconcretetype(C)) end
+        x, y = adaptNeg(real(num)), adaptNeg(imag(num))
+        genComplex(Val((isconcretetype∘real)(T)), x, y)
     else #>> Fallback for general real and complex negation
         -num
     end
@@ -307,13 +317,14 @@ end
 """
     adaptConj(num::Union{Complex, Real}) -> Union{Complex, Real}
 
-Return the conjugate of `num`. For complex bit-type integers, keep the real part and apply 
-[`adaptNeg`](@ref) only to the imaginary part; for other types of inputs, this function 
-falls back to calling `conj(num)`.
+Return the conjugate of `num`. For `Complex` inputs with a fixed-width integer or 
+nonconcrete component type, keep the real part and apply [`adaptNeg`](@ref) only to the
+imaginary part. For other inputs, this function falls back to calling `conj(num)`.
 """
 function adaptConj(num::T) where {T<:RealOrComplex}
-    if T <: ComplexBitTInteger
-        Complex(real(num), adaptNeg( imag(num) ))
+    if T <: Complex && let C=real(T); (C <: BitTInteger || !isconcretetype(C)) end
+        x, y = real(num), adaptNeg(imag(num))
+        genComplex(Val((isconcretetype∘real)(T)), x, y)
     else
         conj(num)
     end
@@ -351,8 +362,8 @@ end
 Return `true` if two real numbers have equal numerical values. Specifically, they are 
 compared at their respective stored precisions with no tolerance. Thus, lowering the 
 working precision of `BigFloat` does not change the result for existing inputs. Moreover, 
-two signed zeros are considered equal, `Inf` (`-Inf`) only equal `Inf` (`-Inf`), and having 
-one input being `NaN` always results in `false`.
+two signed zeros are considered equal. Infinities (`Inf`, `-Inf`) are considered equal only 
+if they have the same sign. A NaN input always makes this function return `false`.
 
 # Reproducibility
 Under the assumption that the inputs (e.g., standard numeric types in Julia such as 
@@ -469,7 +480,7 @@ end
 
 function checkNeg(num1::T, num2::T) where {T<:BitTInteger}
     if T <: BitSInteger
-        # The only false zero from signed wraparound comes from both inputs at typemin(T)
+        #> The only false zero from signed wraparound comes from both inputs at typemin(T)
         iszero(num1 + num2) & (num1 != typemin(T))
     else
         iszero(num1 | num2)
@@ -491,7 +502,7 @@ checkNeg(num1::Union{Integer, Rational}, num2::AbstractFloat) = checkNeg(num2, n
 function checkNeg(num1::Complex, num2::Complex)
     checkNeg(real(num1), real(num2)) && checkNeg(imag(num1), imag(num2))
 end
-# Eager (rather than short-circuit) evaluation when both component tests are inexpensive
+#> Evaluate both component tests eagerly when they are inexpensive
 function checkNeg(num1::ComplexBitTInteger, num2::ComplexBitTInteger)
     checkNeg(real(num1), real(num2)) & checkNeg(imag(num1), imag(num2))
 end
@@ -524,7 +535,7 @@ false
 """
 function checkConj(num1::Complex{T}, num2::Complex{T}) where {T<:BitTInteger}
     same = real(num1) == real(num2)
-    if isconcretetype(T) # Eager evaluation only when sharing machine-integer components
+    if isconcretetype(T) #> Eager evaluation for a shared machine-integer type
         same &  checkNeg(imag(num1), imag(num2))
     else
         same && checkNeg(imag(num1), imag(num2))

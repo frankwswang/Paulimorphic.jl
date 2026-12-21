@@ -122,3 +122,13 @@ function dumpTo!(dst::AbstractArray, src, iStart::Integer=firstindex(dst))
         fill!(dst, src)
     end
 end
+
+
+function checkConcreteType(::Type{T}, typeName::Symbol=:T; 
+                           explicitError::Bool=false) where {T}
+    isConcrete = isconcretetype(T)
+    if explicitError && !isConcrete
+        throw(ArgumentError("`$typeName=$T` should be a concrete type."))
+    end
+    isConcrete
+end

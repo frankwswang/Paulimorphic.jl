@@ -743,9 +743,8 @@ Rational{Int16}
 ```
 """
 function extendType(::Type{C}, ::Type{T}) where {C<:SignedReal, T<:SignedReal}
-    for (sym, t) in zip((:C, :T), (C, T))
-        isconcretetype(t) || throw(ArgumentError("`$sym=$t` must be a concrete type."))
-    end
+    checkConcreteType(C, :C, explicitError=true)
+    checkConcreteType(T, :T, explicitError=true)
     if (C <: AbstractFloat) == (T <: AbstractFloat)
         promote_type(C, T)
     else

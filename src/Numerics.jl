@@ -645,7 +645,7 @@ settings, the result is bitwise reproducible across platforms except for NaN val
 
 When `allowNaN=true`, NaN inputs propagate to the result unless another component is 
 infinite (verified by `isinf`), in which case positive infinity is returned.
-Otherwise, a `ArgumentError` is thrown if any input component is NaN.
+When `allowNaN=false`, any NaN component raises an `ArgumentError`.
 """
 function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:AbstractFloat}
     x, y = reim(c)
@@ -653,55 +653,65 @@ function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:AbstractFlo
         if !allowNaN && (isnan(x) | isnan(y))
             throw(ArgumentError("`c=$c` cannot have any NaN component."))
         end
-        iszero(y) ? evalMagnitude(x, true) : evalHypotenuse(x, y)
+        if T !== Float16 && iszero(y)
+            evalMagnitude(x, true) #> Excluding `Float16` as the other branch is faster
+        else
+            evalHypotenuse(x, y)
+        end
     else
         evalMagnitude(Complex(x, y), allowNaN)
     end
 end
 
+#> Internal function to perform accurate evaluation of a hypotenuse
 evalHypotenuse(x::BigFloat, y::BigFloat) = hypot(x, y)
 
-function evalHypotenuse(x::T, y::T) where {T<:AbstractFloat}
-    #> Early `Inf` exit is to comply with IEEE-754
-    (isinf(x) | isinf(y)) ? T(Inf) : evalHypotenuseCore(x, y)
-end
-
-function evalHypotenuseCore(x::Float16, y::Float16) #> Specialized method for `Float16`
+function evalHypotenuse(x::Float16, y::Float16)
+    (isinf(x) | isinf(y)) && (return Inf16) #> Early `Inf` exit to comply with IEEE-754
     xW, yW = Float32(x), Float32(y)
-    Float16(sqrt(xW*xW + yW*yW))
+    (Float16∘directEvalHypotenuse)(xW, yW)
 end
 
-function evalHypotenuseCore(x::T, y::T) where {T<:AbstractFloat}
+function evalHypotenuse(x::T, y::T) where {T<:AbstractFloat}
     x, y = abs(x), abs(y)
     x, y = ifelse(x<y, (y, x), (x, y)) #> Ensure `x >= y` unless either is `NaN`
 
     #> Rounding up a cutoff (rhs in the condition) can make it equal to `y` even when its 
     #> exact value is less than `y`. Replacing `<=` with `<` can resolve this issue.
-    (y < x * sqrt( eps(T) / T(2) )) && (return x) #> Early exit 1
+    (y < x * sqrt( eps(T) / T(2) )) && (return x)
 
-    isnan( x) && (return x)                       #> Early exit 2
-    isnan( y) && (return y)                       #> Early exit 3
-
-    minT = floatmin(T)
-    scale = eps(T) * sqrt(minT)     #> Rescale to avoid overflow/underflow
-
-    if x > sqrt(floatmax(T)/2)
-        correctHypotError(x*scale, y*scale) * inv(scale)
-    elseif y < sqrt(minT)
-        invScale = inv(scale)
-        correctHypotError(x*invScale, y*invScale) * scale
+    if x <= sqrt(floatmax(T)/T(2)) && y >= sqrt(floatmin(T))
+        #> Exclude `NaN` and `Inf` inputs; inline calling needs `directEvalHypotenuse(x, y)`
+        correctHypotError(x, y, directEvalHypotenuse(x, y))
     else
-        correctHypotError(x, y)
+        evalHypotenuseCore(x, y)
     end
 end
 
-function correctHypotError(x::T, y::T) where {T<:AbstractFloat}
-    h = sqrt(x*x + y*y)
+function evalHypotenuseCore(x::T, y::T) where {T<:AbstractFloat}
+    (isinf(x) | isinf(y)) && (return T(Inf)) #> Early exit 1 to comply with IEEE-754
+    isnan( x) && (return x)                  #> Early exit 2
+    isnan( y) && (return y)                  #> Early exit 3
+    iszero(y) && (return x)                  #> Early exit 4
+
+    scale = eps(T) * sqrt(floatmin(T))
+     sInv = inv(scale)
+    factor, refactor = ifelse(x > sqrt(floatmax(T)/T(2)), (scale, sInv), (sInv, scale))
+    x *= factor
+    y *= factor
+    correctHypotError(x, y, directEvalHypotenuse(x, y)) * refactor
+end
+
+directEvalHypotenuse(x::T, y::T) where {T<:AbstractFloat} = sqrt(x*x + y*y)
+
+#> Correct the estimate `h > 0` for ordered, nonnegative components `x >= y`
+function correctHypotError(x::T, y::T, h::T=directEvalHypotenuse(x, y)
+                           ) where {T<:AbstractFloat}
     delta1 = h - y
     correction1 = x*(2delta1 - x) + (delta1 - 2(x-y))*delta1
     delta2 = h - x
     correction2 = 2delta2*(x - 2y) + (4delta2 - y)*y + delta2*delta2
-    h - ifelse(h <= 2y, correction1, correction2)/(2h)
+    h - ifelse(h <= 2y, correction1, correction2) / (2h)
 end
 
 function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:Real}

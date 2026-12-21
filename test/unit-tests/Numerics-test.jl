@@ -2,7 +2,7 @@ using Test
 using Paulimorphic: @pauli_str, PauliSum, countStrings, curtail
 using Paulimorphic: neumaierStep, neumaierAdd, neumaierSum, evalMagnitude, extendType
 using Paulimorphic: adaptAdd, adaptMul, adaptConj, adaptNeg, condNeg, toBitIntData
-using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
+using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenuse
 
 @testset "Numerics.jl" begin
     @testset "`adaptAdd` and `adaptMul`" begin
@@ -482,6 +482,15 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
         @test evalMagnitude(Complex{AbstractFloat}(3f0, 4.0)) == 5.0
         @test evalMagnitude(Complex{Real}(3, 4.0)) == 5.0
 
+        #> Check the helper directly because the real-axis shortcut can bypass it.
+        for T in (Float16, Float32, Float64)
+            @test iszero(evalHypotenuse(zero(T), zero(T)))
+            u = nextfloat(zero(T))
+            @test evalMagnitude(complex(-u, -zero(T))) == u
+            @test evalMagnitude(complex(T(NaN), T(Inf))) == T(Inf)
+            @test_throws ArgumentError evalMagnitude(complex(T(NaN), zero(T)), false)
+        end
+
         #> A cutoff rounded up to a subnormal component must not hide its contribution.
         for (T, nx, ny) in ((Float16, 2016, 45), (Float32, 16777215, 4096),
                             (Float64, 9007199254740991, 94906266))
@@ -515,8 +524,8 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
             end
             z = complex(BigFloat(Inf), BigFloat(NaN))
             @test evalMagnitude(z) == Inf
-            @test_throws DomainError evalMagnitude(z, false)
-            @test_throws DomainError evalMagnitude(BigFloat(NaN), false)
+            @test_throws ArgumentError evalMagnitude(z, false)
+            @test_throws ArgumentError evalMagnitude(BigFloat(NaN), false)
         end
 
         #> `Inf` and `NaN` handling
@@ -524,8 +533,8 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue
         @test evalMagnitude(ComplexF64(-Inf,  1)) == Inf
         @test isnan(evalMagnitude(ComplexF64(NaN, 1)))
         @test isnan(evalMagnitude(ComplexF64(1, NaN)))
-        @test_throws DomainError evalMagnitude(complex(Inf, NaN), false)
-        @test_throws DomainError evalMagnitude(complex(NaN, 1.0), false)
+        @test_throws ArgumentError evalMagnitude(complex(Inf, NaN), false)
+        @test_throws ArgumentError evalMagnitude(complex(NaN, 1.0), false)
 
         #> No spurious overflow or underflow of the squared components
         @test evalMagnitude(ComplexF64(1e300, 1e300)) == 1e300 * sqrt(2.0)

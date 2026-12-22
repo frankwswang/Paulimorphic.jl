@@ -70,8 +70,8 @@ function canonicalizeNaN(num::T) where {T<:Real}
     (num isa AbstractFloat && isnan(num)) ? T(NaN) : num
 end
 
-function canonicalizeNaN(z::Complex{T}) where {T<:Real}
-    x, y = reim(z)
+function canonicalizeNaN(c::Complex{T}) where {T<:Real}
+    x, y = reim(c)
     Complex{T}(canonicalizeNaN(x), canonicalizeNaN(y))
 end
 
@@ -145,9 +145,10 @@ may therefore produce platform-dependent results. For user-defined numeric types
 reproducibility of this function additionally depends on their arithmetic and conversion 
 implementations.
 
-!!! note "Promotion rule for complex component"
-If a `Complex` input has a nonconcrete component type, the result retains the individual 
-types of the computed parts. Otherwise, the complex constructor promotes the parts as usual.
+!!! note "Promotion of complex components"
+    If a `Complex` input has a nonconcrete component type, the result retains the
+    individual types of the computed parts. Otherwise, the complex constructor promotes
+    the parts as usual.
 
 # Examples
 ```jldoctest
@@ -561,8 +562,8 @@ adaptWorkingPrecision(x::FloatOrComplex) = x
 
 adaptWorkingPrecision(x::BigFloat) = BigFloat(x)
 
-function adaptWorkingPrecision(z::Complex{BigFloat})
-    x, y = reim(z)
+function adaptWorkingPrecision(c::Complex{BigFloat})
+    x, y = reim(c)
     Complex(BigFloat(x), BigFloat(y))
 end
 

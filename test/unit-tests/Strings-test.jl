@@ -359,6 +359,19 @@ end
     foreach(c->Paulimorphic.updateNeuAccumulator!(termDict, pauli"X"=>c), (1e308, 1e308))
     @test Paulimorphic.combinePauliTerms!(termDict).coeff == [Inf]
 
+    #> Only a merge rounds the stored inputs to the current accumulation precision.
+    vals = [BigFloat(1025; precision=64), BigFloat(-1024; precision=32)]
+    distinct = setprecision(BigFloat, 8) do
+        @test countStrings(PauliSum(fill(pauli"X", 2), vals)) == 0
+        h = PauliSum([pauli"X", pauli"Z"], vals)
+        @test iszero(sumCoeffs(h))
+        h
+    end
+    setprecision(BigFloat, 11) do
+        @test sumCoeffs(distinct) == 1
+        @test only(PauliSum(fill(pauli"X", 2), vals).coeff) == 1
+    end
+
     #> Sub-`T` cancellation survives the extended-precision merge (accuracy-contract pin)
     @test PauliSum(Float32, fill(pauli"X", 2), [1.0 + 2.0^-26, -1.0]).coeff == 
           Complex{Float32}[1.4901161f-8]

@@ -594,17 +594,22 @@ The strings are deep-copied and rebuilt to have a common site count: the maximum
 over `strs`. Therefore, every string in `res` explicitly acts on the same number of sites 
 (equal to [`countSites(res)`](@ref `countSites`)). Each string's phase is absorbed into its 
 matching coefficient, so even with a `coeffs::C`, the stored coefficients may differ term 
-by term. Moreover, Pauli strings that become equal after they are rebuilt and have their 
-phases absorbed are merged to form a single term. Specifically, the term's coefficient 
-is accumulated from the phase-included coefficients associated with all these effectively 
-equal strings. The accumulation is carried out at the precision level of 
-`$(extendType|>repr)(T, complex(C))`. For floating-point precisions, the accumulation is 
-realized by [Neumaier summation](https://doi.org/10.1002/zamm.19740540106), and then the 
-coefficient is converted to `Complex{T}`. For exact coefficient types (e.g., `Rational`), 
-the accumulation uses exact addition. Within each sub-multiset of equal strings, the 
-coefficients are accumulated in a fixed order determined by their values (not by their 
-positions in `coeffs`), so the constructed `res` depends only on the multiset of input 
-terms and not on the order in which they are listed. Finally, the Pauli terms in a 
+by term. 
+
+# Pauli-term merging
+Pauli strings that become equal after they are rebuilt and have their phases absorbed are 
+merged to form a single term. Specifically, the term's coefficient is accumulated from the 
+phase-included coefficients associated with all these effectively equal strings. The 
+accumulation is carried out at the precision level of `$(extendType|>repr)(T, complex(C))`. 
+For floating-point precisions, the accumulation is realized by 
+[Neumaier summation](https://doi.org/10.1002/zamm.19740540106), and then the coefficient is 
+converted to `Complex{T}`. When accumulating in `Complex{BigFloat}`, the coefficient 
+components of mergeable terms are rounded to the working precision of `BigFloat` before the 
+accumulation; a term that needs no merging retains its stored precision subject to phase 
+absorption and conversion. For exact coefficient types (e.g., `Rational`), the accumulation 
+uses exact addition. Within each sub-multiset of equal strings, coefficient values 
+determine the accumulation order. Thus, the constructed `res` depends only on the multiset 
+of input terms, regardless of their positions in `coeffs`. Finally, the Pauli terms in a 
 constructed `PauliSum` are stored (and indexed) in strictly ascending order of their 
 strings (by `isless(::PauliStr, ::PauliStr)`).
 
@@ -720,6 +725,7 @@ struct PauliSum{T<:SignedReal} <: DiscreteOperator
             k = 1
             mergedSize = 0
             @inbounds while k <= inputSize #>> Each run of equal strings starts from `k`
+                firstTerm = k
                 str = sBuffer[begin+k-1]
                 acc = cBuffer[begin+k-1]
                 accResidue = zero(acc)
@@ -731,7 +737,12 @@ struct PauliSum{T<:SignedReal} <: DiscreteOperator
                     k += 1
                 end
 
-                coeff = absorbResidue(acc, accResidue)
+                #> Do not round a stored `BigFloat` coefficient when no addition took place
+                coeff = if extC === Complex{BigFloat} && k == firstTerm + 1
+                    canonicalizeNaN(acc)
+                else
+                    absorbResidue(acc, accResidue)
+                end
 
                 #> Terms with zero coefficients are dropped only when `simplification=true`
                 if !(simplification && iszero(coeff |> Complex{T}))
@@ -2225,7 +2236,8 @@ The accumulation is performed at the precision level of
 `complex($(extendType|>repr)(R, T))` and converted to `Complex{R}` only once at the end. 
 For floating-point precisions, the selected coefficients are accumulated via 
 [Neumaier summation](https://doi.org/10.1002/zamm.19740540106), following the term order of 
-`h`. The accumulation order is the same as the order in which the terms are stored in `h`. 
+`h`. When accumulating in `Complex{BigFloat}`, each selected component is rounded to the
+working precision before summation, and input rounding is excluded from compensation.
 By default, `checkForm::Bool=true` so that `h` is required to be in the canonical form 
 (verified via [`isCanonical`](@ref)) and `sumCoeffs(h) == sumCoeffs(PauliSum(h))` as long 
 as `h` only has finite (non `NaN`) coefficients. For exact coefficient types (e.g., 

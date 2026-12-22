@@ -555,9 +555,23 @@ checkConj(num1::Complex, num2::Real) = checkConj(num2, num1)
 checkConj(num1::Real, num2::Real) = checkEqual(num1, num2)
 
 
+#> Set the stored precision of a `RealOrComplex` based on `BigFloat` to the working 
+#> precision of `BigFloat`.
+adaptWorkingPrecision(x::FloatOrComplex) = x
+
+adaptWorkingPrecision(x::BigFloat) = BigFloat(x)
+
+function adaptWorkingPrecision(z::Complex{BigFloat})
+    x, y = reim(z)
+    Complex(BigFloat(x), BigFloat(y))
+end
+
+
 #>-- Reference(s) --<#
 #> [DOI] 10.1002/zamm.19740540106 (Improved Kahan--Babuska algorithm proposed by Neumaier)
 function neumaierStep(x1::T, x2::T) where {T<:AbstractFloat}
+    #> Compensate only the addition of the rounded operands
+    x1, x2 = adaptWorkingPrecision(x1), adaptWorkingPrecision(x2)
     total = x1 + x2
     hi, lo = ifelse(abs(x1) < abs(x2), (x2, x1), (x1, x2))
     (total, (hi - total) + lo)
@@ -566,7 +580,7 @@ end
 function neumaierStep(x1::FloatOrComplex{T}, x2::Complex{T}) where {T<:AbstractFloat}
     rTotal, rResidue = neumaierStep(real(x1), real(x2))
     iTotal, iResidue = if x1 isa AbstractFloat
-        imag(x2), zero(T)
+        (adaptWorkingPrecision∘imag)(x2), zero(T)
     else
         neumaierStep(imag(x1), imag(x2))
     end
@@ -578,7 +592,7 @@ neumaierStep(x1::Complex{T}, x2::T) where {T<:AbstractFloat} = neumaierStep(x2, 
 
 function neumaierAdd(total::C, val::C, residue::C=zero(C)) where {C<:FloatOrComplex}
     total, localResidue = neumaierStep(total, val)
-    (total, residue + localResidue)
+    (total, adaptWorkingPrecision(residue) + localResidue)
 end
 
 neumaierAdd(total::C, val::C, residue::C=zero(C)) where {C<:RealOrComplex} = 
@@ -592,13 +606,14 @@ neumaierAdd(total::C, val::C, residue::C=zero(C)) where {C<:RealOrComplex} =
 #> `neumaierSum([1e308, 1e308]) == 1e308 + 1e308 == Inf`. Finally, if the result is NaN, it 
 #> is canonicalized.
 function absorbResidue(naiveSum::T, sumResidue::T) where {T<:AbstractFloat}
-    isSkipped = iszero(sumResidue) | !isfinite(sumResidue)
+    nSum, sRes = adaptWorkingPrecision(naiveSum), adaptWorkingPrecision(sumResidue)
+    isSkipped = iszero(sRes) | !isfinite(sRes)
     if T <: BigFloat
-        canonicalizeNaN(isSkipped ? naiveSum : naiveSum + sumResidue)
+        canonicalizeNaN(isSkipped ? nSum : nSum + sRes)
     else
-        res = canonicalizeNaN(naiveSum)
+        res = canonicalizeNaN(nSum)
         #> Only consider residue contribution when the naive sum is not NaN
-        ifelse(isnan(res), res, ifelse(isSkipped, naiveSum, naiveSum + sumResidue))
+        ifelse(isnan(res), res, ifelse(isSkipped, nSum, nSum + sRes))
     end
 end
 
@@ -611,6 +626,7 @@ absorbResidue(naiveSum::C, sumResidue::C) where {C<:RealOrComplex} =
 adaptAdd(naiveSum, sumResidue)
 
 
+#> Each mapped term is first converted to the accumulation type `T` before summation
 function neumaierSum(mapper::F, ::Type{T}, iterable::S
                      ) where {F<:AbstractCallable, T<:RealOrComplex, S}
     eleT = T <: Real ? T : typeintersect(T, Complex)
@@ -627,7 +643,7 @@ function neumaierSum(mapper::F, ::Type{T}, iterable::S
     sumResidue = zero(eleT)
 
     for item in iterable
-        formattedVal = convert(eleT, item|>mapper) #> Preserve input's stored precision
+        formattedVal = convert(eleT, item|>mapper)
         naiveSum, sumResidue = neumaierAdd(naiveSum, formattedVal, sumResidue)
     end
 

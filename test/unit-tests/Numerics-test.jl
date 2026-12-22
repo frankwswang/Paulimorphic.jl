@@ -483,7 +483,7 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenu
     end
 
     @testset "absorbResidue" begin
-        #> Ignore a zero or non-finite residue. Preserve the sign of a zero sum
+        #> Ignore a zero or non-finite residue: preserve the sign of a zero sum
         @test absorbResidue(0.0, 1.0) === 1.0
         @test absorbResidue(1.0, 2.0^-52) === 1.0 + 2.0^-52
         @test absorbResidue(-0.0, 0.0) === -0.0 && absorbResidue(0.0, -0.0) === 0.0
@@ -493,9 +493,17 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenu
               ComplexF64(Inf, -0.0)
         @test absorbResidue(ComplexF64(0.0, Inf), ComplexF64(1.0, NaN)) === 
               ComplexF64(1.0, Inf)
-        #> Exact fallback: the residue slot of any other type stays zero
+        #> Exact sums pass a zero residue; direct calls can supply a nonzero one
         @test absorbResidue(5//6, 0//1) === 5//6 && absorbResidue(3, 0) === 3
         @test absorbResidue(Complex(4, 6), Complex(0, 0)) === Complex(4, 6)
+        q = complex(1//3, 2//5)
+        @test absorbResidue(q, zero(q)) == q
+        @allocated absorbResidue(q, zero(q))
+        @test (@allocated absorbResidue(q, zero(q))) == 0
+        @test absorbResidue(q, complex(0//1, 1//5)) == complex(1//3, 3//5)
+        @test absorbResidue(0x01//0x03, 0x00//0x01) === 0x01//0x03
+        @test absorbResidue(1//3, 1//6) == 1//2
+        @test_throws OverflowError absorbResidue(typemax(Int)//1, 1//1)
     end
 
     @testset "neumaierSum" begin

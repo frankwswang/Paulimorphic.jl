@@ -622,9 +622,10 @@ absorbResidue(naiveSum::C, sumResidue::C) where {C<:Complex{<:AbstractFloat}} =
 Complex(absorbResidue( real(naiveSum), real(sumResidue) ), 
         absorbResidue( imag(naiveSum), imag(sumResidue) ))
 
-#> The residue of any other type stays zero (calling the fallback method of `neumaierAdd`)
-absorbResidue(naiveSum::C, sumResidue::C) where {C<:RealOrComplex} = 
-adaptAdd(naiveSum, sumResidue)
+#> Fallback method for other types: skip reduction when the residue is zero
+function absorbResidue(naiveSum::C, sumResidue::C) where {C<:RealOrComplex}
+    iszero(sumResidue) ? naiveSum : adaptAdd(naiveSum, sumResidue)
+end
 
 
 #> Each mapped term is first converted to the accumulation type `T` before summation

@@ -204,6 +204,32 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenu
         end
     end
 
+    @testset "Checked negation of stored complex components" begin
+        for T in (Real, Signed, Union{Int8, BigInt})
+            z = Complex{T}(Int8(1), typemin(Int8))
+            @test_throws OverflowError adaptNeg(z)
+            @test_throws OverflowError adaptConj(z)
+            @test_throws OverflowError condNeg(z, true)
+            @test condNeg(z, false) === z
+            w = Complex{T}(typemin(Int8), Int8(2))
+            @test_throws OverflowError adaptNeg(w)
+            @test adaptConj(w) == complex(typemin(Int8), Int8(-2))
+        end
+    end
+
+    @testset "Heterogeneous complex components" begin
+        z = Complex{Real}(Float16(0), Int32(100_000))
+        @test imag(adaptNeg(z)) == imag(adaptConj(z)) == -100_000
+        @test reim(adaptAdd(z, false)) == reim(adaptMul(true, z)) == reim(z)
+        @test reim(adaptAdd(complex(false), z)) == reim(z)
+        w = Complex{Real}(Int8(-3), UInt8(4))
+        @test reim(adaptConj(w)) == (Int8(-3), -UInt8(4))
+        @test reim(adaptNeg(Complex{Integer}(Int8(3), UInt8(4)))) == reim(adaptConj(w))
+        @test reim(adaptAdd(false, w)) == reim(adaptMul(w, true)) == reim(w)
+        v = Complex{Union{Int8, Bool}}(Int8(3), true)
+        @test adaptMul(v, complex(true, true)) == complex(2, 4)
+    end
+
     @testset "`condNeg` and `checkNeg`" begin
         function conditional(x)
             y = condNeg(x, true)
@@ -403,6 +429,46 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenu
               (ComplexF64(1e16, 1e16), ComplexF64(1.0, 1.0))
     end
 
+    @testset "BigFloat operands at working precision" begin
+        x = BigFloat(1025; precision=64)
+        y = BigFloat(-1025; precision=32)
+        z = BigFloat(-1024; precision=32)
+        r = BigFloat(-257//256; precision=64)
+        setprecision(BigFloat, 8) do
+            #> All three inputs have magnitude 1024 after conversion.
+            for (a, b) in ((x, y), (y, x), (x, z), (z, x))
+                total, residue = neumaierStep(a, b)
+                @test (total, residue) == (0, 0)
+                @test precision(total) == precision(residue) == 8
+            end
+            #> Only the addition of 1 to 1024 contributes to the residue.
+            @test neumaierStep(x, one(BigFloat)) == (1024, 1)
+            @test neumaierAdd(x, one(BigFloat), r) == (1024, 0)
+            @test neumaierAdd(complex(x, x), Complex{BigFloat}(1, 1),
+                              complex(r, r)) == (complex(1024, 1024), 0)
+            @test absorbResidue(x, z) == 0
+            @test absorbResidue(z, x) == 0
+            @test precision(absorbResidue(x, zero(BigFloat))) == 8
+            @test signbit(absorbResidue(BigFloat(-0.0; precision=64), zero(BigFloat)))
+
+            #> In a mixed step the imaginary part bypasses the addition.
+            for args in ((z, complex(x, y)), (complex(x, y), z))
+                total, residue = neumaierStep(args...)
+                @test total == complex(0, -1024) && iszero(residue)
+                @test precision.(reim(total)) == precision.(reim(residue)) == (8, 8)
+            end
+        end
+        setprecision(BigFloat, 2) do
+            t = BigFloat(1.875; precision=4)
+            @test neumaierStep(t, t) == (4, 0) #> Both inputs round to 2.
+        end
+        setprecision(BigFloat, 128) do
+            total, residue = neumaierStep(z, complex(x, y))
+            @test total == complex(1, -1025) && iszero(residue)
+            @test precision.(reim(total)) == precision.(reim(residue)) == (128, 128)
+        end
+    end
+
     @testset "neumaierAdd" begin
         #> Residue-step methods: the float path collects the addition residue
         @test neumaierAdd(1e16, 1.0, 0.0) == neumaierAdd(1e16, 1.0) == (1e16, 1.0)
@@ -457,10 +523,20 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenu
         @test_throws ArgumentError neumaierSum([complex(q, q)])
         @test_throws ArgumentError neumaierSum(Bool, [2])
 
-        vals = [BigFloat(1025; precision=64), BigFloat(-1024; precision=64)]
+        vals = [BigFloat(1025; precision=64), BigFloat(-1024; precision=32)]
+        pairs = [complex(x, x) for x in vals]
+        for (p, expected) in ((8, 0), (11, 1), (128, 1))
+            setprecision(BigFloat, p) do
+                @test neumaierSum(vals) == expected
+                @test neumaierSum(i -> vals[i], BigFloat, eachindex(vals)) == expected
+                s = neumaierSum(pairs)
+                @test s == complex(expected, expected)
+                @test precision.(reim(s)) == (p, p)
+            end
+        end
         setprecision(BigFloat, 8) do
-            @test neumaierSum(vals) == neumaierSum(complex.(vals)) == 1
-            @test neumaierSum(i -> vals[i], BigFloat, eachindex(vals)) == 1
+            @test neumaierSum(BigFloat, [1024, 1, -1024]) == 1
+            @test iszero(neumaierSum([first(vals), BigFloat(-1025; precision=64)]))
         end
 
         @test neumaierSum(Float64, Iterators.filter(>(1), [0.5, 1.5])) == 1.5
@@ -481,6 +557,9 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenu
         @test evalMagnitude(ComplexF64(0, 0)) == 0.0
         @test evalMagnitude(Complex{AbstractFloat}(3f0, 4.0)) == 5.0
         @test evalMagnitude(Complex{Real}(3, 4.0)) == 5.0
+        @test evalMagnitude(Complex{Integer}(UInt8(4), Int8(-3))) == 5.0
+        @test evalMagnitude(Complex{Real}(Float16(0), Int32(100_000))) == 100_000.0
+        @test_throws ArgumentError evalMagnitude(Complex{Real}(NaN, 1), false)
 
         #> Check the helper directly because the real-axis shortcut can bypass it.
         for T in (Float16, Float32, Float64)
@@ -512,15 +591,34 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenu
 
         setprecision(BigFloat, 8) do
             y = BigFloat(20; precision=64)
+            #> Round the signed input first. In particular, -257 rounds up to -256.
+            xNeg = BigFloat(-257; precision=64)
+            for (mode, expected) in ((RoundNearest, 256), (RoundToZero, 256),
+                                     (RoundFromZero, 258), (RoundUp, 256), (RoundDown, 258))
+                setrounding(BigFloat, mode) do
+                    m = evalMagnitude(xNeg)
+                    @test m == evalMagnitude(complex(xNeg)) == expected
+                    @test precision(m) == 8
+                    @test isequal(evalMagnitude(BigFloat(-0.0; precision=64)), 0.0)
+                end
+            end
+
+            #> At 8 bits, 257 rounds to 256 before computing the hypotenuse.
+            @test evalMagnitude(Complex{AbstractFloat}(257.0, y)) == 256
+            @test evalMagnitude(Complex{Real}(y, Int32(257))) == 256
+            @test evalMagnitude(Complex{BigInt}(257, 20)) == 256
+            @test evalMagnitude(Complex{Real}(257//2, BigFloat(10))) == 128
             for n in (257, -257)
                 x = BigFloat(n; precision=64)
                 z = complex(x, y)
                 @test evalMagnitude(x) == evalMagnitude(complex(x)) == 256
                 @test precision(evalMagnitude(x)) == 8
-                @test evalMagnitude(z) == evalMagnitude(complex(y, x)) == 258
+                @test hypot(x, y) == 258
+                @test evalMagnitude(z) == evalMagnitude(complex(y, x)) == 256
                 @test precision(evalMagnitude(z)) == 8
                 h = PauliSum([pauli"X"], [z])
-                @test countStrings(curtail(h, 256)) == 1
+                @test countStrings(curtail(h, 256)) == 0
+                @test countStrings(curtail(h, 256; inclusive=true)) == 1
             end
             z = complex(BigFloat(Inf), BigFloat(NaN))
             @test evalMagnitude(z) == Inf

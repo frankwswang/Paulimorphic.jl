@@ -660,15 +660,18 @@ neumaierSum(T, arr)
 #>-- Reference(s) --<#
 #> [DOI] 10.48550/arXiv.1904.09481
 """
-    evalMagnitude(c::Union{Complex{T}, T}, allowNaN::Bool=true) where {T<:Real} -> float(T)
+    evalMagnitude(c::Union{Complex, Real}, allowNaN::Bool=true) -> AbstractFloat
 
-Return the absolute value of `c`. For fixed-width floating-point components, this function 
-uses an [unfused error-mitigated method](https://doi.org/10.48550/arXiv.1904.09481). For
-`BigFloat`, it computes the magnitude from the stored components and rounds the result to
-the working precision. For an abstract component type, it promotes the stored components
-first. For standard numeric types with identical stored values that follow the IEEE 754 
-standard (round to nearest, ties to even; gradual underflow) and are under the same MPFR 
-settings, the result is bitwise reproducible across platforms except for NaN values.
+Return the absolute value of `c`. For a concrete component type `T`, the result type is
+`float(T)`. Otherwise, the stored components are first converted to floating-point values 
+(via `float`) and then promote to a common floating-point type (via `promote_type`). For 
+fixed-width floating-point components, this function uses an
+[unfused error-mitigated method](https://doi.org/10.48550/arXiv.1904.09481). For a
+`BigFloat` result, each component is rounded to the working precision of `BigFloat` before 
+computing the magnitude at that precision. For standard numeric types with identical stored 
+values that follow the IEEE 754 standard (round to nearest, ties to even, gradual 
+underflow) and use the same MPFR settings, the result is bitwise reproducible across 
+platforms except for NaNs.
 
 When `allowNaN=true`, NaN inputs propagate to the result unless another component is 
 infinite (verified by `isinf`), in which case positive infinity is returned.
@@ -686,12 +689,25 @@ function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:AbstractFlo
             evalHypotenuse(x, y)
         end
     else
-        evalMagnitude(Complex(x, y), allowNaN)
+        F = promote_type(typeof(x), typeof(y))
+        if !(isconcretetype(F) && F <: AbstractFloat)
+            throw(ArgumentError("The component types of `c` must be promoted to a "*
+                                "concrete subtype of `AbstractFloat` via `promote_type`."))
+        end
+        evalMagnitude(Complex{F}(x, y), allowNaN)
     end
 end
 
+function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:Real}
+    x, y = reim(c)
+    xFloat, yFloat = float(x), float(y)
+    cFloat = genComplex(Val(typeof(xFloat)===typeof(yFloat)), xFloat, yFloat)
+    evalMagnitude(cFloat, allowNaN)
+end
+
 #> Internal function to perform accurate evaluation of a hypotenuse
-evalHypotenuse(x::BigFloat, y::BigFloat) = hypot(x, y)
+evalHypotenuse(x::BigFloat, y::BigFloat) =
+hypot(adaptWorkingPrecision(x), adaptWorkingPrecision(y))
 
 function evalHypotenuse(x::Float16, y::Float16)
     (isinf(x) | isinf(y)) && (return Inf16) #> Early `Inf` exit to comply with IEEE-754
@@ -722,7 +738,7 @@ function evalHypotenuseCore(x::T, y::T) where {T<:AbstractFloat}
     iszero(y) && (return x)                  #> Early exit 4
 
     scale = eps(T) * sqrt(floatmin(T))
-     sInv = inv(scale)
+    sInv = inv(scale)
     factor, refactor = ifelse(x > sqrt(floatmax(T)/T(2)), (scale, sInv), (sInv, scale))
     x *= factor
     y *= factor
@@ -741,16 +757,29 @@ function correctHypotError(x::T, y::T, h::T=directEvalHypotenuse(x, y)
     h - ifelse(h <= 2y, correction1, correction2) / (2h)
 end
 
-function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:Real}
-    isconcretetype(T) || (return evalMagnitude(Complex(reim(c)...), allowNaN))
-    coreT::Type{<:AbstractFloat} = float(T)
-    evalMagnitude(Complex(coreT(c|>real), coreT(c|>imag)), allowNaN)
-end
-
+#> Thread safety for `BigFloat` assumes that the global working precision and rounding mode
+#> remain unchanged during computations that rely on them. For concurrent computations
+#> requiring different settings, the user should use the dynamically scoped `do`-block 
+#> forms of `setprecision` and `setrounding` (Julia 1.13+).
 function evalMagnitude(c::AbstractFloat, allowNaN::Bool=true)
-    !allowNaN && isnan(c) && throw(ArgumentError("`c=$c` cannot be an NaN."))
-    #> Round the nonnegative magnitude once at the working precision
-    c isa BigFloat ? (signbit(c) ? -c : BigFloat(c)) : abs(c)
+    !allowNaN && isnan(c) && throw(ArgumentError("`c=$c` cannot be NaN."))
+    if c isa BigFloat
+        if signbit(c)
+            #> Negation rounds `c` to working precision of `BigFloat`. Additional rounding 
+            #> before the negation is carried only when reducing precision under a `mode` 
+            #> that changes direction on negation.
+            mode = rounding(BigFloat)
+            if mode === RoundUp || mode === RoundDown
+                p = precision(BigFloat)
+                precision(c) > p && (return -BigFloat(c, mode; precision=p))
+            end
+            -c
+        else
+            adaptWorkingPrecision(c)
+        end
+    else
+        abs(c)
+    end
 end
 
 evalMagnitude(c::Real, allowNaN::Bool=true) = evalMagnitude(float(c), allowNaN)

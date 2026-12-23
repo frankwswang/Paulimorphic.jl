@@ -698,15 +698,15 @@ When `allowNaN=false`, any NaN component raises an `ArgumentError`.
     specific rounding mode).
 
     For finite `Complex{BigFloat}` inputs, the result is the correctly rounded magnitude of 
-    the components after rounding each to the working precision. For finite `c::Complex{T}` 
-    inputs with a concrete `T<:$IEEE754Float`, assuming they follow the IEEE 754 standard 
-    (round to nearest, ties to even; gradual underflow) with no fused operations, the 
-    result is faithfully rounded if its exact value is at most `floatmax(T)`.
+    the components after rounding each to the working precision.
 
-    Otherwise, the absolute error of the result is strictly less than one ULP of the exact 
-    value. Specifically, when the exact value is slightly above `floatmax(T)`, the result 
-    is either `floatmax(T)` or `T(Inf)` and the choice can differ from the 
-    correctly-rounded value.
+    For finite `c::Complex{T}` inputs with a concrete `T<:$IEEE754Float`, assuming they 
+    follow the IEEE 754 standard (round to nearest, ties to even; gradual underflow) with 
+    no fused operations, the result is faithfully rounded if the exact magnitude is at most 
+    `floatmax(T)`. In this range, the absolute error is strictly less than one ULP of the 
+    exact magnitude (including for subnormal results). When the exact magnitude is slightly 
+    above `floatmax(T)`, the result is either `floatmax(T)` or `T(Inf)`, and the choice can 
+    differ from the correctly rounded magnitude.
 """
 function evalMagnitude(c::Complex, allowNaN::Bool=true)
     x, y = reim(c)

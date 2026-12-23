@@ -63,7 +63,7 @@ function Base.getindex(mc::MemoryChain{T}, i::Int) where {T}
     @boundscheck checkbounds(mc, i)
     iSeg, iIdx = formatIndex(mc, i)
     rawElement = mc.seg[begin+iSeg-1][begin+iIdx-1]
-    convert(T, rawElement)
+    accurateConvert(T, rawElement)
 end
 
 Base.getindex(mc::EmptyMemChain, i::Int) = throw(BoundsError(mc, i))
@@ -103,12 +103,11 @@ const NeuAccumulator{K, T<:RealOrComplex} = Dict{K, NTuple{2, T}}
 
 function updateNeuAccumulator!(dict::NeuAccumulator{<:Any, T}, 
                                data::Pair) where {T<:RealOrComplex}
-    zeroVal = zero(T)
     key, value = data
     res = get(dict, key, nothing)
     keyAdded = isnothing(res)
-    naiveSum, sumResidue = keyAdded ? (zeroVal, zeroVal) : res
-    newSumPair = neumaierAdd(naiveSum, T(value), sumResidue)
+    valT = accurateConvert(T, value)
+    newSumPair = keyAdded ? (valT, zero(T)) : neumaierAdd(first(res), valT, last(res))
     dict[key] = newSumPair
     keyAdded
 end

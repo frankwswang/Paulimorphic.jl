@@ -21,6 +21,10 @@ using Paulimorphic: MemoryChain, genMemory, updateNeuAccumulator!, NeuAccumulato
         @test m2[1] == 9.0
         #> Explicit element type and conversions
         @test collect(MemoryChain{Int}(m1)) == [1, 2, 3]
+        setprecision(BigFloat, 8) do
+            q = genMemory([big(258)//257])
+            @test MemoryChain{BigFloat}(q)[1] == 1
+        end
         @test_throws ArgumentError MemoryChain{Int}(genMemory(["a"]))
         @test_throws InexactError MemoryChain{Int}(genMemory([0.5]))[1]
         #> Empty chains

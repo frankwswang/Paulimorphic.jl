@@ -1,7 +1,7 @@
 using Test
 using Paulimorphic
 using Paulimorphic: evalMagnitude, combine, sortStrings!
-using Paulimorphic: adaptAdd, adaptMul, absorbResidue, neumaierSum
+using Paulimorphic: adaptAdd, adaptMul, finishNeumaierSum, neumaierSum
 
 #> Bit-reproducibility checks of the determinism guarantees of Paulimorphic: for identical 
 #> labeled inputs, the functions below must return identical outputs on every platform 
@@ -124,8 +124,8 @@ end
         q = reinterpret(T, bits)
         n = -reinterpret(T, bits | one(bits))
         z = zero(T)
-        @test absorbResidue(n, z) === q
-        @test absorbResidue(complex(-z, n), complex(z, n)) === complex(-z, q)
+        @test finishNeumaierSum(n, z) === q
+        @test finishNeumaierSum(complex(-z, n), complex(z, n)) === complex(-z, q)
         @test neumaierSum([T(Inf), -T(Inf)]) === q
         for vals in ([q, n], [n, q], [n])
             h = PauliSum(fill(pauli"X", length(vals)), vals)

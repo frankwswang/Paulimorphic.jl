@@ -2,7 +2,7 @@ using Test
 using Paulimorphic: @pauli_str, PauliSum, countStrings, curtail
 using Paulimorphic: neumaierStep, neumaierAdd, neumaierSum, evalMagnitude, extendType
 using Paulimorphic: adaptAdd, adaptMul, adaptConj, adaptNeg, condNeg, toBitIntData
-using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenuse
+using Paulimorphic: checkEqual, checkNeg, checkConj, finishNeumaierSum, evalHypotenuse
 using Paulimorphic: exactApply
 
 @testset "Numerics.jl" begin
@@ -457,7 +457,7 @@ using Paulimorphic: exactApply
     end
 
     @testset "neumaierStep" begin
-        #> Check dispatch without risking a recursive call on older versions.
+        #> Check dispatch without risking a recursive call on older versions
         @test !applicable(neumaierStep, 1.0, 2f0)
         @test !applicable(neumaierStep, 1f0, 2.0)
         z = complex(1e16, 2.0)
@@ -474,23 +474,24 @@ using Paulimorphic: exactApply
         z = BigFloat(-1024; precision=32)
         r = BigFloat(-257//256; precision=64)
         setprecision(BigFloat, 8) do
-            #> All three inputs have magnitude 1024 after conversion.
+            #> All three inputs have magnitude 1024 after conversion
             for (a, b) in ((x, y), (y, x), (x, z), (z, x))
                 total, residue = neumaierStep(a, b)
                 @test (total, residue) == (0, 0)
                 @test precision(total) == precision(residue) == 8
             end
-            #> Only the addition of 1 to 1024 contributes to the residue.
+            #> Only the addition of 1 to 1024 contributes to the residue
             @test neumaierStep(x, one(BigFloat)) == (1024, 1)
             @test neumaierAdd(x, one(BigFloat), r) == (1024, 0)
             @test neumaierAdd(complex(x, x), Complex{BigFloat}(1, 1),
                               complex(r, r)) == (complex(1024, 1024), 0)
-            @test absorbResidue(x, z) == 0
-            @test absorbResidue(z, x) == 0
-            @test precision(absorbResidue(x, zero(BigFloat))) == 8
-            @test signbit(absorbResidue(BigFloat(-0.0; precision=64), zero(BigFloat)))
+            @test finishNeumaierSum(x, z) == 0
+            @test finishNeumaierSum(z, x) == 0
+            #> Preserve naive sum precision when the residue is zero
+            @test precision(finishNeumaierSum(x, zero(BigFloat))) == 64
+            @test signbit(finishNeumaierSum(BigFloat(-0.0; precision=64), zero(BigFloat)))
 
-            #> In a mixed step the imaginary part bypasses the addition.
+            #> In a mixed step the imaginary part bypasses the addition
             for args in ((z, complex(x, y)), (complex(x, y), z))
                 total, residue = neumaierStep(args...)
                 @test total == complex(0, -1024) && iszero(residue)
@@ -499,7 +500,7 @@ using Paulimorphic: exactApply
         end
         setprecision(BigFloat, 2) do
             t = BigFloat(1.875; precision=4)
-            @test neumaierStep(t, t) == (4, 0) #> Both inputs round to 2.
+            @test neumaierStep(t, t) == (4, 0) #> Both inputs round to 2
         end
         setprecision(BigFloat, 128) do
             total, residue = neumaierStep(z, complex(x, y))
@@ -521,28 +522,28 @@ using Paulimorphic: exactApply
         @test neumaierAdd(big(typemax(Int)), big(1)) == (big(typemax(Int)) + 1, big(0))
     end
 
-    @testset "absorbResidue" begin
+    @testset "finishNeumaierSum" begin
         #> Ignore a zero or non-finite residue: preserve the sign of a zero sum
-        @test absorbResidue(0.0, 1.0) === 1.0
-        @test absorbResidue(1.0, 2.0^-52) === 1.0 + 2.0^-52
-        @test absorbResidue(-0.0, 0.0) === -0.0 && absorbResidue(0.0, -0.0) === 0.0
-        @test absorbResidue(Inf, -Inf) === Inf && absorbResidue(-Inf, NaN) === -Inf
-        @test isnan(absorbResidue(NaN, 1.0)) && isnan(absorbResidue(NaN, NaN))
-        @test absorbResidue(ComplexF64(Inf, -0.0), ComplexF64(-Inf, 0.0)) === 
+        @test finishNeumaierSum(0.0, 1.0) === 1.0
+        @test finishNeumaierSum(1.0, 2.0^-52) === 1.0 + 2.0^-52
+        @test finishNeumaierSum(-0.0, 0.0) === -0.0 && finishNeumaierSum(0.0, -0.0) === 0.0
+        @test finishNeumaierSum(Inf, -Inf) === Inf && finishNeumaierSum(-Inf, NaN) === -Inf
+        @test isnan(finishNeumaierSum(NaN, 1.0)) && isnan(finishNeumaierSum(NaN, NaN))
+        @test finishNeumaierSum(ComplexF64(Inf, -0.0), ComplexF64(-Inf, 0.0)) === 
               ComplexF64(Inf, -0.0)
-        @test absorbResidue(ComplexF64(0.0, Inf), ComplexF64(1.0, NaN)) === 
+        @test finishNeumaierSum(ComplexF64(0.0, Inf), ComplexF64(1.0, NaN)) === 
               ComplexF64(1.0, Inf)
         #> Exact sums pass a zero residue; direct calls can supply a nonzero one
-        @test absorbResidue(5//6, 0//1) === 5//6 && absorbResidue(3, 0) === 3
-        @test absorbResidue(Complex(4, 6), Complex(0, 0)) === Complex(4, 6)
+        @test finishNeumaierSum(5//6, 0//1) === 5//6 && finishNeumaierSum(3, 0) === 3
+        @test finishNeumaierSum(Complex(4, 6), Complex(0, 0)) === Complex(4, 6)
         q = complex(1//3, 2//5)
-        @test absorbResidue(q, zero(q)) == q
-        @allocated absorbResidue(q, zero(q))
-        @test (@allocated absorbResidue(q, zero(q))) == 0
-        @test absorbResidue(q, complex(0//1, 1//5)) == complex(1//3, 3//5)
-        @test absorbResidue(0x01//0x03, 0x00//0x01) === 0x01//0x03
-        @test absorbResidue(1//3, 1//6) == 1//2
-        @test_throws OverflowError absorbResidue(typemax(Int)//1, 1//1)
+        @test finishNeumaierSum(q, zero(q)) == q
+        @allocated finishNeumaierSum(q, zero(q))
+        @test (@allocated finishNeumaierSum(q, zero(q))) == 0
+        @test finishNeumaierSum(q, complex(0//1, 1//5)) == complex(1//3, 3//5)
+        @test finishNeumaierSum(0x01//0x03, 0x00//0x01) === 0x01//0x03
+        @test finishNeumaierSum(1//3, 1//6) == 1//2
+        @test_throws OverflowError finishNeumaierSum(typemax(Int)//1, 1//1)
     end
 
     @testset "neumaierSum" begin
@@ -584,6 +585,44 @@ using Paulimorphic: exactApply
         setprecision(BigFloat, 8) do
             @test neumaierSum(BigFloat, [1024, 1, -1024]) == 1
             @test iszero(neumaierSum([first(vals), BigFloat(-1025; precision=64)]))
+        end
+
+        #> A single term keeps its stored precision, even in a filtered iterator
+        for p in (8, 128)
+            setprecision(BigFloat, p) do
+                x, y = vals
+                c = complex(x, y)
+                lone = @inferred neumaierSum([x])
+                @test lone == 1025 && precision(lone) == 64
+                @test signbit(neumaierSum([BigFloat(-0.0; precision=64)]))
+                @test precision(neumaierSum([BigFloat(NaN; precision=64)])) == 64
+                @test precision.(reim(@inferred neumaierSum([c]))) == (64, 32)
+                @test precision(@inferred neumaierSum(BigFloat[])) == p
+                @test precision(@inferred neumaierSum([x, zero(BigFloat)])) == p
+                it = Iterators.filter(>(0), Iterators.Stateful(vals))
+                @test neumaierSum(BigFloat, it) == 1025
+                @test isempty(it)
+            end
+        end
+
+        #> 258/257 lies just below the midpoint 257/256 at eight bits
+        setprecision(BigFloat, 8) do
+            for q in (258//257, big(258)//257)
+                @test (@inferred neumaierSum(BigFloat, [q])) == 1
+                @test neumaierSum(BigFloat, [q, -one(q)]) == 0
+                @test neumaierSum(BigFloat, [complex(q)]) == 1
+                @test_throws InexactError neumaierSum(BigFloat, [complex(q, q)])
+                @test neumaierSum(Complex{BigFloat}, [q]) == 1
+                z = complex(q, -q)
+                @test (@inferred neumaierSum(Complex{BigFloat}, [z])) == complex(1, -1)
+                for mode in (RoundNearest, RoundDown, RoundUp, RoundToZero, RoundFromZero)
+                    setrounding(BigFloat, mode) do
+                        x = mode in (RoundUp, RoundFromZero) ? 129//128 : 1//1
+                        y = mode in (RoundDown, RoundFromZero) ? -129//128 : -1//1
+                        @test neumaierSum(identity, Complex{BigFloat}, [z]) == complex(x, y)
+                    end
+                end
+            end
         end
 
         @test neumaierSum(Float64, Iterators.filter(>(1), [0.5, 1.5])) == 1.5

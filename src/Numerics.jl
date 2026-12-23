@@ -677,9 +677,8 @@ accurateConvert(float(T), num)
 
 Return the absolute value (i.e., magnitude) of `c`. For a real `c`, the result type is 
 `float(typeof(c))`. For complex `c = x + y*im`, the result type is 
-`promote_type(float( typeof(x) ), float( typeof(y) ))`. Additionally, when the result type 
-is composed of `BigFloat`, each rational component is rounded once from its exact value at 
-the working precision.
+`promote_type(float( typeof(x) ), float( typeof(y) ))`. When the result type is `BigFloat`,
+each rational input component is rounded once from its exact value at the working precision.
 
 For fixed-width floating-point components, this function uses an
 [unfused error-mitigated method](https://doi.org/10.48550/arXiv.1904.09481). For a
@@ -699,15 +698,15 @@ When `allowNaN=false`, any NaN component raises an `ArgumentError`.
     specific rounding mode).
 
     For finite `Complex{BigFloat}` inputs, the result is the correctly rounded magnitude of 
-    the components at the working precision. For finite `c::Complex{T}` inputs with a 
-    concrete `T<:$IEEE754Float`, assuming they follow the IEEE 754 standard (round to 
-    nearest, ties to even; gradual underflow), the result is also correctly rounded if its 
-    exact value is at most `floatmax(T)`.
+    the components after rounding each to the working precision. For finite `c::Complex{T}` 
+    inputs with a concrete `T<:$IEEE754Float`, assuming they follow the IEEE 754 standard 
+    (round to nearest, ties to even; gradual underflow) with no fused operations, the 
+    result is faithfully rounded if its exact value is at most `floatmax(T)`.
 
-    Otherwise, the difference between the result and its correctly-rounded value is 
-    strictly less than one ULP of the exact value. A consequence of this discrepancy is 
-    that when the exact value is slightly above `floatmax(T)`, the result is either 
-    `floatmax(T)` or `T(Inf)` and the choice can differ from the correctly-rounded value.
+    Otherwise, the absolute error of the result is strictly less than one ULP of the exact 
+    value. Specifically, when the exact value is slightly above `floatmax(T)`, the result 
+    is either `floatmax(T)` or `T(Inf)` and the choice can differ from the 
+    correctly-rounded value.
 """
 function evalMagnitude(c::Complex, allowNaN::Bool=true)
     x, y = reim(c)

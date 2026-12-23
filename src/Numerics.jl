@@ -675,11 +675,11 @@ accurateConvert(float(T), num)
 """
     evalMagnitude(c::Union{Complex, Real}, allowNaN::Bool=true) -> AbstractFloat
 
-Return the absolute value (i.e., magnitude) of `c::T`. For a concrete type `T`, the result 
-type is `float(T|>real)`. Otherwise, the components of `c` (`c::Real` only has one 
-component) are first converted a common floating-point type
-`C=promote_type((float∘typeof).(reim(c))...)`. When the common type is `BigFloat`, 
-`Rational` are only rounded once when the exact quotient value is converted to `BigFloat`.
+Return the absolute value (i.e., magnitude) of `c`. For a real `c`, the result type is 
+`float(typeof(c))`. For complex `c = x + y*im`, the result type is 
+`promote_type(float( typeof(x) ), float( typeof(y) ))`. Additionally, when the result type 
+is composed of `BigFloat`, each rational component is rounded once from its exact value at 
+the working precision.
 
 For fixed-width floating-point components, this function uses an
 [unfused error-mitigated method](https://doi.org/10.48550/arXiv.1904.09481). For a
@@ -699,13 +699,11 @@ function evalMagnitude(c::Complex, allowNaN::Bool=true)
         throw(ArgumentError("`c=$c` cannot have any NaN component."))
     end
 
-    if iszero(y)
-        T = promote_type(typeof(x), typeof(y))
-        if T !== Float16 #> Excluding `Float16` as `evalHypotenuse` is faster for it
-            return evalMagnitude(accurateConvert(T, x), true)
-        end
+    #> Mixed components must use the same floating-point promotion on either axis
+    if !(x isa Float16) && typeof(x) === typeof(y) && iszero(y)
+        return evalMagnitude(x, true)
     end
- 
+
     evalHypotenuse(x, y)
 end
 
@@ -779,8 +777,8 @@ function evalMagnitude(c::AbstractFloat, allowNaN::Bool=true)
     !allowNaN && isnan(c) && throw(ArgumentError("`c=$c` cannot be NaN."))
     if c isa BigFloat
         if signbit(c)
-            #> Negation rounds `c` to working precision of `BigFloat`. Additional rounding 
-            #> before the negation is carried only when reducing precision under a `mode` 
+            #> Negation rounds `c` to the working precision of `BigFloat`. Extra rounding
+            #> before negation is needed only when reducing precision under a `mode`
             #> that changes direction on negation.
             mode = rounding(BigFloat)
             if mode === RoundUp || mode === RoundDown

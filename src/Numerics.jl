@@ -86,11 +86,36 @@ canonicalizeNaN(num::Float32) = ifelse(isnan(num), NaN32::Float32, num)
 canonicalizeNaN(num::Float64) = ifelse(isnan(num), NaN64::Float64, num)
 
 
-"""
-    exactApply(op, lObj::BigFloat, rObj::$BitTInteger) -> Any
+function adaptForBigFloat(num::BitTInteger)
+    nBits = 8sizeof(num)
+    if num isa Bool || precision(BigFloat) >= nBits
+        num
+    else #> Convert the integer exactly as `convert(BigFloat, num)` could lose precision
+        BigFloat(num; precision=nBits)
+    end
+end
 
-Apply `op` without first rounding either operand. The operation determines how to round the 
-result and handle overflow. This function adds no overflow checks.
+
+"""
+    exactApply(op::F, lObj::BigFloat, rObj::$BitTInteger
+               ) where {F<:Union{typeof(+), typeof(-), typeof(*)}} -> 
+    BigFloat
+
+    exactApply(op::F, lObj::$BitTInteger, rObj::BigFloat
+               ) where {F<:Union{typeof(+), typeof(-), typeof(*)}} -> 
+    BigFloat
+
+Apply `op` (one of `Base.:+`, `Base.:-`, and `Base.:*`) without rounding either operand or 
+performing any additional overflow checks. Only the operation itself handles overflow and 
+rounds the result to the working precision of `BigFloat` at the concurrent scope.
+
+For `+` and `-`, adding an integer zero to a `BigFloat` zero or subtracting one from it 
+preserves its sign. Subtracting a `BigFloat` from an integer zero negates the 
+`BigFloat` operand.
+
+For `*`, multiplying a `BigFloat` by `true` rounds the `BigFloat` operand to the 
+working precision. Multiplying it by `false` returns zero at that precision while 
+preserving its sign, even when it evaluates to an infinite value or NaN.
 
 # Examples
 ```jldoctest
@@ -100,15 +125,30 @@ julia> setprecision(BigFloat, 8) do
 true
 ```
 """
-function exactApply(op::F, lObj::BigFloat, rObj::BitTInteger) where {F}
-    rBitNum = 8sizeof(rObj)
-    rFormatted = if rObj isa Bool || precision(BigFloat) >= rBitNum
-        rObj
-    else
-        BigFloat(rObj; precision=rBitNum)
-    end
-    op(lObj, rFormatted)
+function exactApply(::typeof(+), lObj::BigFloat, rObj::BitTInteger)
+    iszero(rObj) ? BigFloat(lObj) : lObj + adaptForBigFloat(rObj)
 end
+
+exactApply(::typeof(+), lObj::BitTInteger, rObj::BigFloat) = exactApply(+, rObj, lObj)
+
+function exactApply(::typeof(-), lObj::BigFloat, rObj::BitTInteger)
+    iszero(rObj) ? BigFloat(lObj) : lObj - adaptForBigFloat(rObj)
+end
+
+function exactApply(::typeof(-), lObj::BitTInteger, rObj::BigFloat)
+    iszero(lObj) ? -rObj : adaptForBigFloat(lObj) - rObj
+end
+
+function exactApply(::typeof(-), lObj::BitTInteger, rObj::BigFloat)
+     #> Convert a nonzero integer explicitly to preserve the zero sign on cancellation
+    iszero(lObj) ? -rObj : BigFloat(lObj; precision=8sizeof(lObj)) - rObj
+end
+
+function exactApply(::typeof(*), lObj::BigFloat, rObj::BitTInteger)
+    (rObj isa Bool) ? BigFloat(lObj * rObj) : lObj * adaptForBigFloat(rObj)
+end
+
+exactApply(::typeof(*), lObj::BitTInteger, rObj::BigFloat) = exactApply(*, rObj, lObj)
 
 
 #> Adaptive constructor for `Complex` that allows mixed-type components
@@ -181,7 +221,7 @@ function adaptAdd(num1::T1, num2::T2, canonicalNaN::Bool=true) where {T1<:Real, 
 end
 
 function adaptAdd(num1::BigFloat, num2::BitTInteger, canonicalNaN::Bool=true)
-    res = iszero(num2) ? BigFloat(num1) : exactApply(+, num1, num2)
+    res = exactApply(+, num1, num2)
     canonicalNaN ? canonicalizeNaN(res) : res
 end
 
@@ -254,6 +294,11 @@ function adaptMul(num1::Complex{T1}, num2::Complex{T2}, canonicalNaN::Bool=true
 
     x = if promote_type(typeof(x12), typeof(y12)) <: BitSInteger
         Base.Checked.checked_sub(x12, y12)
+    #> Separate branches can reduce allocations for `Complex{Real}`
+    elseif x12 isa BigFloat && y12 isa BitTInteger
+        exactApply(-, x12, y12)
+    elseif x12 isa BitTInteger && y12 isa BigFloat
+        exactApply(-, x12, y12)
     else
         x12 - y12
     end
@@ -273,11 +318,7 @@ function adaptMul(num1::T1, num2::T2, canonicalNaN::Bool=true) where {T1<:Real, 
 end
 
 function adaptMul(num1::BigFloat, num2::BitTInteger, canonicalNaN::Bool=true)
-    res = if num2 isa Bool #> Impose working-precision rounding for `num2=true`
-        BigFloat(num1 * num2)
-    else
-        exactApply(*, num1, num2)
-    end
+    res = exactApply(*, num1, num2)
     canonicalNaN ? canonicalizeNaN(res) : res
 end
 

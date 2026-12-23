@@ -3,6 +3,7 @@ using Paulimorphic: @pauli_str, PauliSum, countStrings, curtail
 using Paulimorphic: neumaierStep, neumaierAdd, neumaierSum, evalMagnitude, extendType
 using Paulimorphic: adaptAdd, adaptMul, adaptConj, adaptNeg, condNeg, toBitIntData
 using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenuse
+using Paulimorphic: exactApply
 
 @testset "Numerics.jl" begin
     @testset "`adaptAdd` and `adaptMul`" begin
@@ -137,12 +138,50 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenu
                         @test integerProbe(T) === nothing
                     end
 
+                    #> Preserve the integer product until the real subtraction
+                    setprecision(BigFloat, 8) do
+                        x, w = BigFloat(256), complex(1, 1)
+                        for T in (Int64, UInt64, Int128, UInt128)
+                            y = T(257)
+                            a, b = Complex{Real}(x, y), Complex{Real}(y, x)
+                            @test adaptMul(a, w) == complex(-1, 512)
+                            @test adaptMul(b, w) == complex(1, 512)
+                        end
+                    end
+
+                    #> Distinguish exact cancellation from subtraction of integer zero
+                    w = Complex{Int32}(1, 1)
+                    a = Complex{Real}(Int32(-1), BigFloat(-1))
+                    @test isequal(real(adaptMul(a, w)), zero(BigFloat))
+                    b = Complex{Real}(Int32(0), zero(BigFloat))
+                    @test isequal(real(adaptMul(b, w)), -zero(BigFloat))
+                    setrounding(BigFloat, RoundDown) do
+                        c = Complex{Real}(zero(BigFloat), Int32(0))
+                        @test isequal(real(adaptMul(c, w)), zero(BigFloat))
+                        @test isequal(real(adaptMul(a, w)), -zero(BigFloat))
+                    end
+
                     for p in (8, 256)
                         setprecision(BigFloat, p) do
                             n = BigFloat(-NaN; precision=128)
                             x = BigFloat(1025; precision=128)
                             z = BigFloat(-0.0; precision=128)
                             expected = p == 8 ? 1024 : 1025
+                            for y in (false, Int64(0), Int128(0))
+                                @test checkBigMatches(exactApply(+, z, y), -0.0, p)
+                                @test checkBigMatches(exactApply(+, y, z), -0.0, p)
+                                @test checkBigMatches(exactApply(+, x, y), expected, p)
+                                @test checkBigMatches(exactApply(-, z, y), -0.0, p)
+                                @test checkBigMatches(exactApply(-, y, z), 0.0, p)
+                                @test checkBigMatches(exactApply(-, x, y), expected, p)
+                                @test checkBigMatches(exactApply(-, y, x), -expected, p)
+                            end
+                            @test checkBigMatches(exactApply(*, x, true), expected, p)
+                            @test checkBigMatches(exactApply(*, true, x), expected, p)
+                            @test checkBigMatches(exactApply(*, n, false), -0.0, p)
+                            inf = BigFloat(-Inf; precision=128)
+                            @test checkBigMatches(exactApply(*, false, inf), -0.0, p)
+                            @test isnan(exactApply(*, Int8(0), inf))
                             @test all(((), (true,), (false,))) do arg
                                 checkBigMatches(adaptMul(x, true, arg...), expected, p) &&
                                 checkBigMatches(adaptMul(true, x, arg...), expected, p) &&

@@ -643,29 +643,28 @@ neumaierAdd(total::C, val::C, residue::C=zero(C)) where {C<:RealOrComplex} =
 #> consistent with the `Base.:+` for non-finite, non-NaN results. For instance: 
 #> `neumaierSum([1e308, 1e308]) == 1e308 + 1e308 == Inf`. Finally, if the result is NaN, it 
 #> is canonicalized.
-function absorbResidue(naiveSum::T, sumResidue::T) where {T<:AbstractFloat}
+function finishNeumaierSum(naiveSum::T, sumResidue::T) where {T<:AbstractFloat}
+    T <: BigFloat && iszero(sumResidue) && (return canonicalizeNaN(naiveSum))
+
     nSum, sRes = adaptWorkingPrecision(naiveSum), adaptWorkingPrecision(sumResidue)
     isSkipped = iszero(sRes) | !isfinite(sRes)
-    if T <: BigFloat
-        canonicalizeNaN(isSkipped ? nSum : nSum + sRes)
-    else
-        res = canonicalizeNaN(nSum)
-        #> Only consider residue contribution when the naive sum is not NaN
-        ifelse(isnan(res), res, ifelse(isSkipped, nSum, nSum + sRes))
-    end
+    res = canonicalizeNaN(nSum)
+    #> Only consider residue contribution when the naive sum is not NaN
+    ifelse(isnan(res), res, ifelse(isSkipped, nSum, nSum + sRes))
 end
 
-absorbResidue(naiveSum::C, sumResidue::C) where {C<:Complex{<:AbstractFloat}} = 
-Complex(absorbResidue( real(naiveSum), real(sumResidue) ), 
-        absorbResidue( imag(naiveSum), imag(sumResidue) ))
+
+finishNeumaierSum(naiveSum::C, sumResidue::C) where {C<:Complex{<:AbstractFloat}} = 
+Complex(finishNeumaierSum( real(naiveSum), real(sumResidue) ), 
+        finishNeumaierSum( imag(naiveSum), imag(sumResidue) ))
 
 #> Fallback method for other types: skip reduction when the residue is zero
-function absorbResidue(naiveSum::C, sumResidue::C) where {C<:RealOrComplex}
+function finishNeumaierSum(naiveSum::C, sumResidue::C) where {C<:RealOrComplex}
     iszero(sumResidue) ? naiveSum : adaptAdd(naiveSum, sumResidue)
 end
 
 
-#> Each mapped term is first converted to the accumulation type `T` before summation
+#> Convert each mapped term to the accumulation type first, preserving a lone stored value
 function neumaierSum(mapper::F, ::Type{T}, iterable::S
                      ) where {F<:AbstractCallable, T<:RealOrComplex, S}
     eleT = T <: Real ? T : typeintersect(T, Complex)
@@ -678,15 +677,22 @@ function neumaierSum(mapper::F, ::Type{T}, iterable::S
         throw(ArgumentError("`iterable` must not be an infinite iterator."))
     end
 
-    naiveSum = zero(eleT)
+    firstStep = iterate(iterable)
+    isnothing(firstStep) && (return zero(eleT)) #> Early exit for an empty `iterable`
+
+    item, state = firstStep
+    naiveSum = accurateConvert(eleT, mapper(item))::eleT
     sumResidue = zero(eleT)
 
-    for item in iterable
-        formattedVal = convert(eleT, item|>mapper)
-        naiveSum, sumResidue = neumaierAdd(naiveSum, formattedVal, sumResidue)
+    nextStep = iterate(iterable, state)
+    while !isnothing(nextStep)
+        item, state = nextStep
+        mappedValue = accurateConvert(eleT, mapper(item))::eleT
+        naiveSum, sumResidue = neumaierAdd(naiveSum, mappedValue, sumResidue)
+        nextStep = iterate(iterable, state)
     end
 
-    absorbResidue(naiveSum, sumResidue)
+    finishNeumaierSum(naiveSum, sumResidue)
 end
 
 neumaierSum(::Type{T}, iterable) where {T<:RealOrComplex} = 

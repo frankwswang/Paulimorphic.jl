@@ -685,13 +685,29 @@ For fixed-width floating-point components, this function uses an
 [unfused error-mitigated method](https://doi.org/10.48550/arXiv.1904.09481). For a
 `BigFloat` result, each component is rounded to the working precision of `BigFloat` before 
 computing the magnitude at that precision. For standard numeric types with identical stored 
-values that follow the IEEE 754 standard (round to nearest, ties to even, gradual 
+values that follow the IEEE 754 standard (round to nearest, ties to even; gradual 
 underflow) and use the same MPFR settings, the result is bitwise reproducible across 
 platforms except for NaNs.
 
 When `allowNaN=true`, NaN inputs propagate to the result unless another component is 
 infinite (verified by `isinf`), in which case positive infinity is returned.
 When `allowNaN=false`, any NaN component raises an `ArgumentError`.
+
+!!! info "Rounding of the result"
+    Although this function is designed to have bitwise reproducibility for non-NaN results, 
+    it does not guarantee correct rounding for all possible complex inputs (given their 
+    specific rounding mode).
+
+    For finite `Complex{BigFloat}` inputs, the result is the correctly rounded magnitude of 
+    the components at the working precision. For finite `c::Complex{T}` inputs with a 
+    concrete `T<:$IEEE754Float`, assuming they follow the IEEE 754 standard (round to 
+    nearest, ties to even; gradual underflow), the result is also correctly rounded if its 
+    exact value is at most `floatmax(T)`.
+
+    Otherwise, the difference between the result and its correctly-rounded value is 
+    strictly less than one ULP of the exact value. A consequence of this discrepancy is 
+    that when the exact value is slightly above `floatmax(T)`, the result is either 
+    `floatmax(T)` or `T(Inf)` and the choice can differ from the correctly-rounded value.
 """
 function evalMagnitude(c::Complex, allowNaN::Bool=true)
     x, y = reim(c)

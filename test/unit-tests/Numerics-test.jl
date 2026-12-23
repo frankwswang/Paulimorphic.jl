@@ -569,6 +569,12 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenu
         @test evalMagnitude(Complex{Real}(Float16(0), Int32(100_000))) == 100_000.0
         @test_throws ArgumentError evalMagnitude(Complex{Real}(NaN, 1), false)
 
+        #> The real-axis shortcut must preserve the common floating-point type.
+        n = Int64(2)^24 + 1
+        @test evalMagnitude(Complex{Real}(n, 0f0)) === Float64(n)
+        @test evalMagnitude(Complex{Real}(0f0, n)) === Float64(n)
+        @test evalMagnitude(Complex{Real}(-1, zero(UInt))) === 1.0
+
         setprecision(BigFloat, 128) do
             n = Int64(2)^53 + 1
             z = zero(BigFloat)

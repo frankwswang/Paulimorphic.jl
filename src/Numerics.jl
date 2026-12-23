@@ -107,15 +107,15 @@ end
 
 Apply `op` (one of `Base.:+`, `Base.:-`, and `Base.:*`) without rounding either operand or 
 performing any additional overflow checks. Only the operation itself handles overflow and 
-rounds the result to the working precision of `BigFloat` at the concurrent scope.
+rounds the result to the current working precision of `BigFloat`.
 
-For `+` and `-`, adding an integer zero to a `BigFloat` zero or subtracting one from it 
-preserves its sign. Subtracting a `BigFloat` from an integer zero negates the 
+Adding integer zero to a `BigFloat` zero or subtracting integer zero from it preserves
+the sign of the `BigFloat` zero. Subtracting a `BigFloat` from integer zero negates the 
 `BigFloat` operand.
 
 For `*`, multiplying a `BigFloat` by `true` rounds the `BigFloat` operand to the 
 working precision. Multiplying it by `false` returns zero at that precision while 
-preserving its sign, even when it evaluates to an infinite value or NaN.
+preserving the sign of the `BigFloat` operand, even when it is an infinity or NaN.
 
 # Examples
 ```jldoctest
@@ -136,11 +136,7 @@ function exactApply(::typeof(-), lObj::BigFloat, rObj::BitTInteger)
 end
 
 function exactApply(::typeof(-), lObj::BitTInteger, rObj::BigFloat)
-    iszero(lObj) ? -rObj : adaptForBigFloat(lObj) - rObj
-end
-
-function exactApply(::typeof(-), lObj::BitTInteger, rObj::BigFloat)
-     #> Convert a nonzero integer explicitly to preserve the zero sign on cancellation
+    #> Convert a nonzero integer explicitly to preserve the zero sign on cancellation
     iszero(lObj) ? -rObj : BigFloat(lObj; precision=8sizeof(lObj)) - rObj
 end
 

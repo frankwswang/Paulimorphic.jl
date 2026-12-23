@@ -569,6 +569,24 @@ using Paulimorphic: checkEqual, checkNeg, checkConj, absorbResidue, evalHypotenu
         @test evalMagnitude(Complex{Real}(Float16(0), Int32(100_000))) == 100_000.0
         @test_throws ArgumentError evalMagnitude(Complex{Real}(NaN, 1), false)
 
+        setprecision(BigFloat, 128) do
+            n = Int64(2)^53 + 1
+            z = zero(BigFloat)
+            for v in (n, n//2)
+                @test evalMagnitude(Complex{Real}(v, z)) == v
+                @test evalMagnitude(Complex{Real}(z, v)) == v
+            end
+        end
+        setprecision(BigFloat, 8) do
+            #> 258/257 lies just below the midpoint between 1 and 1 + 1/128.
+            q = big(258)//257
+            @test evalMagnitude(q) == evalMagnitude(complex(q)) == 1
+            @test evalMagnitude(Complex{Real}(258//257, zero(BigFloat))) == 1
+            #> A Float64 intermediate rounds this integer to an exact midpoint.
+            n = Int64(2)^53 + Int64(2)^45 + 1
+            @test evalMagnitude(Complex{Real}(n, zero(BigFloat))) == BigFloat(n)
+        end
+
         #> Check the helper directly because the real-axis shortcut can bypass it.
         for T in (Float16, Float32, Float64)
             @test iszero(evalHypotenuse(zero(T), zero(T)))

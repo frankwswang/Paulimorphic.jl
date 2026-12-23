@@ -659,15 +659,29 @@ neumaierSum(arr::AbstractArray{T}) where {T<:RealOrComplex} =
 neumaierSum(T, arr)
 
 
+function accurateConvert(::Type{T}, num::Rational) where {T<:BigFloat}
+    n = numerator(num)
+    BigFloat(n; precision=ndigits(n, base=2)) / big(denominator(num))
+end
+
+accurateConvert(::Type{T}, num::Real) where {T} = convert(T, num)
+
+accurateConvert(::Type{AbstractFloat}, num::T) where {T<:Real} = 
+accurateConvert(float(T), num)
+
+
 #>-- Reference(s) --<#
 #> [DOI] 10.48550/arXiv.1904.09481
 """
     evalMagnitude(c::Union{Complex, Real}, allowNaN::Bool=true) -> AbstractFloat
 
-Return the absolute value of `c`. For a concrete component type `T`, the result type is
-`float(T)`. Otherwise, the stored components are first converted to floating-point values 
-(via `float`) and then promote to a common floating-point type (via `promote_type`). For 
-fixed-width floating-point components, this function uses an
+Return the absolute value (i.e., magnitude) of `c::T`. For a concrete type `T`, the result 
+type is `float(T|>real)`. Otherwise, the components of `c` (`c::Real` only has one 
+component) are first converted a common floating-point type
+`C=promote_type((float∘typeof).(reim(c))...)`. When the common type is `BigFloat`, 
+`Rational` are only rounded once when the exact quotient value is converted to `BigFloat`.
+
+For fixed-width floating-point components, this function uses an
 [unfused error-mitigated method](https://doi.org/10.48550/arXiv.1904.09481). For a
 `BigFloat` result, each component is rounded to the working precision of `BigFloat` before 
 computing the magnitude at that precision. For standard numeric types with identical stored 
@@ -679,32 +693,30 @@ When `allowNaN=true`, NaN inputs propagate to the result unless another componen
 infinite (verified by `isinf`), in which case positive infinity is returned.
 When `allowNaN=false`, any NaN component raises an `ArgumentError`.
 """
-function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:AbstractFloat}
+function evalMagnitude(c::Complex, allowNaN::Bool=true)
     x, y = reim(c)
-    if isconcretetype(T)
-        if !allowNaN && (isnan(x) | isnan(y))
-            throw(ArgumentError("`c=$c` cannot have any NaN component."))
-        end
-        if T !== Float16 && iszero(y)
-            evalMagnitude(x, true) #> Excluding `Float16` as the other branch is faster
-        else
-            evalHypotenuse(x, y)
-        end
-    else
-        F = promote_type(typeof(x), typeof(y))
-        if !(isconcretetype(F) && F <: AbstractFloat)
-            throw(ArgumentError("The component types of `c` must be promoted to a "*
-                                "concrete subtype of `AbstractFloat` via `promote_type`."))
-        end
-        evalMagnitude(Complex{F}(x, y), allowNaN)
+    if !allowNaN && (isnan(x) | isnan(y))
+        throw(ArgumentError("`c=$c` cannot have any NaN component."))
     end
+
+    if iszero(y)
+        T = promote_type(typeof(x), typeof(y))
+        if T !== Float16 #> Excluding `Float16` as `evalHypotenuse` is faster for it
+            return evalMagnitude(accurateConvert(T, x), true)
+        end
+    end
+ 
+    evalHypotenuse(x, y)
 end
 
-function evalMagnitude(c::Complex{T}, allowNaN::Bool=true) where {T<:Real}
-    x, y = reim(c)
-    xFloat, yFloat = float(x), float(y)
-    cFloat = genComplex(Val(typeof(xFloat)===typeof(yFloat)), xFloat, yFloat)
-    evalMagnitude(cFloat, allowNaN)
+
+function evalHypotenuse(x1::T1, x2::T2) where {T1<:Real, T2<:Real}
+    T = promote_type(float(T1), float(T2))
+    if !(isconcretetype(T) && T <: AbstractFloat)
+        throw(ArgumentError("`promote_type(float(T1), float(T2))` should return a "*
+                            "concrete subtype of `AbstractFloat`."))
+    end
+    evalHypotenuse(accurateConvert(T, x1), accurateConvert(T, x2))
 end
 
 #> Internal function to perform accurate evaluation of a hypotenuse
@@ -784,7 +796,8 @@ function evalMagnitude(c::AbstractFloat, allowNaN::Bool=true)
     end
 end
 
-evalMagnitude(c::Real, allowNaN::Bool=true) = evalMagnitude(float(c), allowNaN)
+evalMagnitude(c::Real, allowNaN::Bool=true) = 
+evalMagnitude(accurateConvert(AbstractFloat, c), allowNaN)
 
 
 """

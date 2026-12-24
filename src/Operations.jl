@@ -540,7 +540,7 @@ procedure used by the `PauliSum` constructor (when the same-named argument is se
 function mul(::Type{T}, str::PauliStr, coeff::SRealOrComplex, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
-    PauliSum([str], Complex{T}(coeff), simplification)
+    PauliSum([str], accurateConvert(Complex{T}, coeff), simplification)
 end
 
 mul(str::PauliStr, coeff::C, simplification::Bool=true) where {C<:SRealOrComplex} = 
@@ -574,14 +574,14 @@ function mul(::Type{T}, s::PauliStr, h::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     newStrs = map(ele->mul(s, ele), h.str)
-    PauliSum(newStrs, convert(Memory{Complex{T}}, h.coeff), simplification)
+    PauliSum(newStrs, accurateConvert(Memory{Complex{T}}, h.coeff), simplification)
 end
 
 function mul(::Type{T}, h::PauliSum, s::PauliStr, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     newStrs = map(ele->mul(ele, s), h.str)
-    PauliSum(newStrs, convert(Memory{Complex{T}}, h.coeff), simplification)
+    PauliSum(newStrs, accurateConvert(Memory{Complex{T}}, h.coeff), simplification)
 end
 
 mul(s::PauliStr, h::PauliSum{T}, simplification::Bool=true
@@ -627,7 +627,9 @@ function mul(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
     k = 0
     @inbounds for j in 1:n, i in 1:m
         k += 1
-        cs[begin+k-1] = adaptMul(tempC(cL[begin+i-1]), tempC(cR[begin+j-1]))
+        a = accurateConvert(tempC, cL[begin+i-1])
+        b = accurateConvert(tempC, cR[begin+j-1])
+        cs[begin+k-1] = accurateConvert(Complex{T}, adaptMul(a, b))
         ss[begin+k-1] = mul(sL[begin+i-1], sR[begin+j-1]) #> Phase folded into `.phase`
     end
 
@@ -667,8 +669,10 @@ function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     tempC = extendType(T, complex( promoteCoreType(h, coeff) ))
-    tempCoeff = tempC(coeff)
-    coeffs = map(x->Complex{T}(adaptMul(tempC(x), tempCoeff)), h.coeff)
+    tempCoeff = accurateConvert(tempC, coeff)
+    coeffs = map(h.coeff) do x
+        accurateConvert(Complex{T}, adaptMul(accurateConvert(tempC, x), tempCoeff))
+    end
     PauliSum(h.str, coeffs, simplification)
 end
 

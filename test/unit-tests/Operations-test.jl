@@ -482,6 +482,21 @@ end
 @testset "mul" begin
     rng = Xoshiro(20260720)
 
+    setprecision(BigFloat, 8) do
+        q = big(258)//257
+        hq = PauliSum([pauli"X"], [q])
+        unit = PauliSum(BigFloat, [pauli"I"])
+        target = PauliSum(BigFloat, [pauli"X"])
+        @test mul(BigFloat, pauli"X", q) == target
+        @test mul(BigFloat, pauli"I", hq) == mul(BigFloat, hq, pauli"I") == target
+        @test hq * unit == target && hq * BigFloat(1) == target
+        @test mul(BigFloat, hq, 1) == target
+        @test target * q == target
+        @test scale!(PauliSum(target), q) == target
+        @test only(scale!(PauliSum(target), complex(q, -q)).coeff) == complex(1, -1)
+        @test only(scale!(hq, BigFloat(1)).coeff) == 1
+    end
+
     #> mul(::PhaseFactor, ::PhaseFactor)
     bl1 = true
     for l in phases, r in phases

@@ -173,6 +173,14 @@ end
     @test combine([hi, ha, hc]) isa PauliSum{Float64}
     @test hi + ha + hc == combine([hi, ha, hc])
     @test combine(Float32, [hi, ha, hc]) isa PauliSum{Float32}
+    setprecision(BigFloat, 8) do
+        hq = PauliSum([pauli"X"], [big(258)//257])
+        hb8 = PauliSum([pauli"X"], [BigFloat(-1)])
+        @test iszero(countStrings(add(hq, hb8)))
+        @test iszero(countStrings(add(hb8, pauli"X"=>258//257)))
+        @test iszero(countStrings(combine([hq, hb8])))
+        @test only(combine(last, BigFloat, [hq]).coeff) == 1
+    end
     #>> Edge cases: empty collections and a single operand (fresh buffers)
     @test combine(Float64, PauliSum{Float64}[]) == 
           combine(PauliSum{Float64}[]) == PauliSum(Float64)
@@ -1323,6 +1331,13 @@ end
     @test (h').coeff == conj.(h.coeff)
     @test (h').str !== h.str && (h').coeff !== h.coeff #> Fresh Memory, no aliasing
     @test (h').str[begin] !== h.str[begin]             #> Strings rebuilt, not shared
+
+    setprecision(BigFloat, 8) do
+        c = complex(BigFloat(1025; precision=64), BigFloat(513; precision=32))
+        hBig = PauliSum([pauli"Z"], [c])
+        @test only((hBig').coeff) == complex(1025, -513)
+        @test (hBig')' == hBig
+    end
 
     #> Nontrivial input phases: absorption and conjugation must compose consistently
     @test toAdjoint(PauliSum([PauliStr(1, symY, posImg)], 1)) == 

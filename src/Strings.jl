@@ -606,9 +606,9 @@ For floating-point precisions, the accumulation is realized by
 converted to `Complex{T}`. When accumulating in `Complex{BigFloat}`, the coefficient 
 components of mergeable terms are rounded to the working precision of `BigFloat` before the 
 accumulation (the conversion of a rational component only rounds its exact value once); a 
-term that needs no merging retains its stored precision subject to phase absorption and 
-conversion. For exact coefficient types (e.g., `Rational`), the accumulation uses exact 
-addition. Within each sub-multiset of equal strings, coefficient values determine the 
+term that needs no merging retains its stored precision, subject to phase absorption and 
+type conversion. For exact coefficient types (e.g., `Rational`), the accumulation uses 
+exact addition. Within each sub-multiset of equal strings, coefficient values determine the 
 accumulation order. Thus, the constructed `res` depends only on the multiset of input 
 terms, regardless of their positions in `coeffs`. Finally, the Pauli terms in a constructed 
 `PauliSum` are stored (and indexed) in strictly ascending order of their strings 

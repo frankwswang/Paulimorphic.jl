@@ -185,7 +185,7 @@ function genPauliOpMatEntryEvaluator(::Type{T},
                 #> P |zBitStr> = coeff * (-1)^count_ones(zMask & zBitStr) |zBitStr ⊻ xMask>
                 termCoeff = condNeg(coeff, isodd( count_ones(zMask & zBitStr) ))
 
-                if termLocated #> Only use `neumaierAdd` starting from the second found
+                if termLocated #> Start summation with the second nonzero contribution
                     naiveSum, sResidue = neumaierAdd(naiveSum, termCoeff, sResidue)
                 else #> First (and potentially lone) term retains its stored precision
                     naiveSum = termCoeff
@@ -359,11 +359,9 @@ numerical computations in mainly two respects:
   entries of two `mat1` are interleaved in `mat2`.
 
 # Evaluation of the entries
-Each entry of the returned matrix is evaluated at the precision level of 
-`complex($(extendType|>repr)(T, T1))` by accumulating over every term that has a 
-non-zero contribution to it (i.e., every term whose matrix representation has a non-zero 
-value at that entry index). When this precision level is a floating-point one, the 
-accumulation is realized by 
+Each entry accumulates the nonzero contributions to that entry. The component type is
+`promote_type(T, T1)` when `T` and `T1` are both exact or both floating-point, and `T1`
+otherwise. Floating-point accumulation uses 
 [Neumaier summation](https://doi.org/10.1002/zamm.19740540106). A lone contribution retains 
 its stored precision, subject to phase absorption and type conversion. Rational 
 contribution components are rounded once from their exact values when converted to 

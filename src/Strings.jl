@@ -536,8 +536,7 @@ end
 A Pauli-term dictionary (aliasing `Base.Dict`) whose keys are `PauliStr`. For each key 
 `pStr`, the stored value is a `coeffPair::NTuple{2, Complex{T}}`, in which the first 
 element is the naive (summed) value of a coefficient associated with `pStr`, and the second 
-element is the accumulated residue. Correspondingly, the sum of `coeffPair` yields the 
-total value of the associated coefficient.
+element is the accumulated residue.
 """
 const PauliTermDict{T<:SignedReal} = NeuAccumulator{PauliStr, Complex{T}}
 
@@ -546,7 +545,7 @@ const PauliTerm{T<:SignedReal} = Pair{PauliStr, Complex{T}}
 
 
 """
-    PauliSum{T<:SignedReal} <: $(DiscreteOperator|>repr)
+    PauliSum{T<:SignedReal}
 
 A linear combination of Pauli strings, i.e., a general operator
 
@@ -599,20 +598,20 @@ by term.
 # Pauli-term merging
 Pauli strings that become equal after they are rebuilt and have their phases absorbed are 
 merged to form a single term. Specifically, the term's coefficient is accumulated from the 
-phase-included coefficients associated with all these effectively equal strings. The 
-accumulation is carried out at the precision level of `$(extendType|>repr)(T, complex(C))`. 
-For floating-point precisions, the accumulation is realized by 
-[Neumaier summation](https://doi.org/10.1002/zamm.19740540106), and then the coefficient is 
-converted to `Complex{T}`. When accumulating in `Complex{BigFloat}`, the coefficient 
-components of mergeable terms are rounded to the working precision of `BigFloat` before the 
-accumulation (the conversion of a rational component only rounds its exact value once); a 
-term that needs no merging retains its stored precision, subject to phase absorption and 
-type conversion. For exact coefficient types (e.g., `Rational`), the accumulation uses 
-exact addition. Within each sub-multiset of equal strings, coefficient values determine the 
-accumulation order. Thus, the constructed `res` depends only on the multiset of input 
-terms, regardless of their positions in `coeffs`. Finally, the Pauli terms in a constructed 
-`PauliSum` are stored (and indexed) in strictly ascending order of their strings 
-(by `isless(::PauliStr, ::PauliStr)`).
+phase-included coefficients associated with all these effectively equal strings. The
+accumulation uses complex coefficients with component type `promote_type(T, real(C))`
+when `T` and `real(C)` are both exact or both floating-point, and `real(C)` otherwise.
+Floating-point accumulation uses 
+[Neumaier summation](https://doi.org/10.1002/zamm.19740540106). When accumulating in
+`Complex{BigFloat}`, each component is rounded to the working precision before addition.
+Exact accumulation uses checked addition. The result is then converted to `Complex{T}`.
+A rational coefficient component converted to `BigFloat` is rounded once from its exact 
+value. A term that needs no merging retains its stored precision, subject to phase 
+absorption and type conversion. Within each sub-multiset of equal strings, coefficient 
+values determine the accumulation order. Thus, the constructed `res` depends only on the 
+multiset of input terms, regardless of their positions in `coeffs`. Finally, the Pauli 
+terms in a constructed `PauliSum` are stored (and indexed) in strictly ascending order of 
+their strings (by `isless(::PauliStr, ::PauliStr)`).
 
 # Canonical form and simplified form
 The internal layout of the `PauliSum` returned by this constructor, where the `PauliStr` 
@@ -2242,18 +2241,23 @@ the second method signature) automatically selects every term of `h`. If no term
 selected, `zero(Complex{R})` is returned. `R` is subject to the same restriction as the 
 core data type of any [`PauliSum`](@ref) instance and defaults to that of `h`.
 
-The accumulation is performed at the precision level of 
-`complex($(extendType|>repr)(R, T))` and converted to `Complex{R}` only once at the end. 
+The accumulation uses complex coefficients with component type `promote_type(R, T)` when
+`R` and `T` are both exact or both floating-point, and `T` otherwise. The result is
+converted to `Complex{R}` only once at the end.
 For floating-point precisions, the selected coefficients are accumulated via 
 [Neumaier summation](https://doi.org/10.1002/zamm.19740540106), following the term order of 
 `h`. A single selected coefficient retains its stored precision subject to conversion.
 When accumulating two or more coefficients in `Complex{BigFloat}`, each component is 
 rounded to the working precision before summation, and input rounding is excluded from 
 compensation. Conversion of a rational component to `BigFloat` rounds its exact value once.
-By default, `checkForm::Bool=true` so that `h` is required to be in the canonical form 
-(verified via [`isCanonical`](@ref)) and `sumCoeffs(h) == sumCoeffs(PauliSum(h))` as long 
-as `h` only has finite (non `NaN`) coefficients. For exact coefficient types (e.g., 
-`Rational`), the accumulation is carried out by exact addition with overflow checking.
+For exact coefficient types (e.g., `Rational`), the accumulation is carried out by exact 
+addition with overflow checking.
+
+By default, `checkForm=true` requires `h` to be in the canonical form (verified via
+[`isCanonical`](@ref)). For such an `h` whose strings have no surplus bits, `PauliSum(h)`
+only removes terms with zero coefficients. If all coefficients are finite and 
+`T<:$IEEE754Float`, then `sumCoeffs(h) == sumCoeffs(PauliSum(h))` holds under
+Julia's default floating-point settings. 
 
 # Examples
 ```jldoctest
@@ -2265,6 +2269,15 @@ julia> sumCoeffs(h) #> Naive left-to-right accumulation would return 5.0
 julia> sumCoeffs(term->countWeight(term.first) < 2, h) #> Weight-1 terms: 1.0 + 1e16 - 1e16
 1.0 + 0.0im
 ```
+
+!!! note "Effect of zero coefficients summation"
+    Selected zero coefficients count as summands. Thus, removing terms with zero 
+    coefficients may change the sign of a zero-valued real or imaginary component of the 
+    final coefficient sum returned by this function.
+
+    For `BigFloat`, removing zero-coefficient terms can even leave a single coefficient 
+    that retains its stored value instead of being rounded to the working precision, so the 
+    value of the sum may subsequently change.
 """
 function sumCoeffs(selector::F, h::PauliSum{T}, ::Type{R}=T; checkForm::Bool=true
                    ) where {F<:AbstractCallable, T<:SignedReal, R<:SignedReal}

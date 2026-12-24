@@ -946,6 +946,41 @@ function dissectTerms(finalizer::F, ::Type{C}, terms::AbstractVector{<:PauliStrO
 
     strs => coeffs
 end
+#> An specialized method for using `dissectTerms` to extract Pauli strings and coefficients
+function dissectTerms(::typeof(Base.last), ::Type{C}, 
+                      terms::AbstractVector{<:PauliStrOrSum}, passStoredStr::Bool=false
+                      ) where {C<:Complex{<:SignedReal}}
+    nStr = mapreduce(countStrings, +, terms, init=0)
+    strs = Memory{PauliStr}(undef, nStr)
+    coeffs = Memory{C}(undef, nStr)
+
+    i = 1
+    unitIdx = 0
+    for term in terms #> No `@inbounds` as `terms` might change during the iteration
+        nestedScope = term isa PauliSum
+        for j in (nestedScope ? (1:countStrings(term)) : true)
+            str, coeff = if nestedScope
+                strLocal, coeffLocal = indexTerm(term, j, !passStoredStr)
+                strLocal, accurateConvert(C, coeffLocal)
+            else
+                unit = if iszero(unitIdx)
+                    unitIdx = i
+                    one(C)
+                else #> Reuse the unit coefficient of the first bare PauliStr
+                    coeffs[begin+unitIdx-1]
+                end
+                (passStoredStr ? term : PauliStr(term)), unit
+            end
+
+            strs[begin+i-1] = str
+            coeffs[begin+i-1] = coeff
+            i += 1
+        end
+    end
+
+    strs => coeffs
+end
+
 
 function fillPauliTerms!(finalizer::F, strs::AbstractVector{PauliStr}, 
                          coeffs::AbstractVector{C}, i::Int, term::PauliStrOrSum, 

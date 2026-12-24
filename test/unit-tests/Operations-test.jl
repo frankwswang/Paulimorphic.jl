@@ -179,6 +179,12 @@ end
         @test iszero(countStrings(add(hq, hb8)))
         @test iszero(countStrings(add(hb8, pauli"X"=>258//257)))
         @test iszero(countStrings(combine([hq, hb8])))
+        @test only(combine(BigFloat, [hq, hb8], false).coeff) == 0
+        @test hq + hb8 + pauli"Z" == PauliSum(BigFloat, [pauli"Z"])
+        #> Bare strings separated by sums retain their own phases
+        ts = Union{PauliStr, PauliSum{BigFloat}}[hb8, pauli"iZ", hb8, pauli"-Y"]
+        @test combine(ts) == PauliSum(BigFloat, [pauli"X", pauli"Z", pauli"Y"],
+                                      [-2, im, -1])
         @test only(combine(last, BigFloat, [hq]).coeff) == 1
     end
     #>> Edge cases: empty collections and a single operand (fresh buffers)

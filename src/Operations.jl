@@ -175,15 +175,15 @@ falls back to calling the second method with all the terms encapsulated into the
 
 !!! info
     In the first method, `T` specifies the core type of the returned `PauliSum`. The 
-    precision level at which the coefficients of equal strings are merged is determined by 
-    `$(extendType|>repr)(T, complex(C))`, where `C` is obtained from a runtime promotion 
-    from the core data types of the elements in `terms`, if `eltype(terms)` does not 
-    already admit a single concrete type `PauliSum{C}` (e.g., when `terms` is a 
-    `Vector{Union{PauliStr, PauliSum{Float64}}}`). In particular, no `PauliStr` takes part 
-    in the runtime promotion, unless `terms` only contains `PauliStr`, in which case, `C` 
-    is set to `T`. The second method falls back to calling the first one with `T` set to 
-    `C`, or to `$(getCoreDataType(PauliStr))` when the runtime promotion only finds 
-    `PauliStr` in `terms`.
+    coefficients are first converted to `Complex{C}`, then merged according to the
+    [`PauliSum`](@ref) constructor's precision rules. If `eltype(terms)` admits a single
+    concrete type `PauliSum{C}`, that type determines `C`. Otherwise, `C` is obtained by 
+    promoting the core types of the `PauliSum` instances in `terms` at runtime. Bare 
+    `PauliStr` instances do not participate in this promotion. If neither `eltype(terms)` 
+    nor the elements of `terms` determine `C`, the first method uses `C = T`.
+    The second method uses `T = C` when `C` can be determined, defaults to `Int` for a 
+    nonempty collection of bare strings otherwise, and throws an `ArgumentError` for 
+    an empty collection with no inferrable core type.
 
 This function also provides a third method signature:
 
@@ -209,9 +209,9 @@ each such `PauliStr` with the copy's phase absorbed into the associated coeffici
 even if the phase is stored differently for representing the same scaled Pauli string 
 (e.g., `pauli"iZ"` versus `PauliSum([pauli"Z"], [1im])`).
 
-In both cases of `strCoeffPair`, the returned `PauliSum{T}` is the sum of every 
-`strCoeffPair.first` scaled by `convert(Complex{T}, f(strCoeffPair))`, so the level of 
-precision at which the terms are merged is also `Complex{T}`.
+In both cases for `passStoredStr`, `f(strCoeffPair)` is converted to `Complex{T}` before 
+the terms are merged in that type. A rational component converted to `BigFloat` is rounded 
+once from its exact value.
 
 # Examples
 ```jldoctest
@@ -257,9 +257,7 @@ function combine(::Type{T}, terms::AbstractVector{<:PauliStrOrSum},
 
     #> The coefficients are concatenated following the core data-type promotion rule
     extC = Complex{typeStable ? T1 : foldr(promoteCoreType, terms, init=Union{})}
-    strs = reduce(vcat, map(t->((t isa PauliStr) ? genMemory(t) : t.str), terms))
-    unit = genMemory(one(extC)) #> The coefficient carried by every `PauliStr`
-    coeffs = reduce(vcat, map(t->((t isa PauliStr) ? unit : t.coeff), terms))
+    strs, coeffs = dissectTerms(last, extC, terms, true)
     PauliSum(T, strs, coeffs, simplification)
 end
 

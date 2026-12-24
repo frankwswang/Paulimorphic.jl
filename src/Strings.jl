@@ -954,9 +954,8 @@ For each term, this function stores the string `s` in `strs` and the value of
 - With `passStoredStr=true`, `s` is the input string with its phase intact, and `c` is 
   the original coefficient.
 
-A specialized fast path of this function is `dissectTerms(last, C, terms, true)`, which 
-directly converts the coefficients to `C` while leaving phase absorption and the merging of 
-repeated strings to the `PauliSum` constructor.
+The call `dissectTerms(Base.last, C, terms, true)` converts each coefficient to `C` and 
+leaves phase absorption and the merging of repeated strings to the `PauliSum` constructor.
 
 !!! warning
     With `passStoredStr=true`, mutating a string in `finalizer` or through `strs` also 
@@ -988,9 +987,9 @@ function dissectTerms(finalizer::F, ::Type{C}, terms::AbstractVector{<:PauliStrO
     i = 1
     for term in terms #> No `@inbounds` as `terms` might change during the iteration
         if finalizer isa typeof(Base.last) && passStoredStr && term isa PauliStr
-            #> An specialized fast path of using `dissectTerms` for direct dissection
+            #> Keep the phase on the stored string and assign a unit coefficient
             strs[begin+i-1] = term
-            #> Reuse the unit coefficient of the first bare PauliStr
+            #>> Reuse the unit coefficient of the first bare PauliStr
             if iszero(unitIdx)
                 unitIdx = i
                 coeffs[begin+i-1] = one(C)

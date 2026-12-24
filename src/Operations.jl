@@ -657,14 +657,14 @@ mul(promoteCoreType(h1, h2), h1, h2, simplification)
 
 Multiply `h` by `coeff` and return a new `PauliSum` in the canonical form. The second 
 method determines the core type by promotion. Both methods pass `simplification` to 
-the [`PauliSum`](@ref) constructor as the same-name argument.
+the [`PauliSum`](@ref) constructor as the same-named argument.
 
 If all coefficients of `h` remain finite after conversion to the type used for 
-multiplication, scaling it by zero with this function returns an empty `PauliSum` when 
+multiplication, scaling `h` by zero returns an empty `PauliSum` when 
 `simplification=true` and a `PauliSum` retaining each distinct string with a zero 
-coefficient when `simplification=false`. In contrast, when `h` produces nonfinite 
-coefficients after the conversion, scaling it by zero can produce a `NaN` coefficient, 
-which will persist in the returned `PauliSum`, regardless of the value of `simplification`. 
+coefficient when `simplification=false`. If any coefficient of `h` is nonfinite after 
+conversion, scaling `h` by zero can produce a `NaN` coefficient. The returned `PauliSum` 
+retains any such coefficient regardless of the value of `simplification`.
 For in-place scaling without type promotion, see [`scale!`](@ref).
 
 !!! info

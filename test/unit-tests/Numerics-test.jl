@@ -256,6 +256,24 @@ using Paulimorphic: exactApply
         end
     end
 
+    @testset "Stored precision under negation and conjugation" begin
+        x, y = BigFloat(1025; precision=64), BigFloat(513; precision=32)
+        for p in (8, 128)
+            setprecision(BigFloat, p) do
+                n = @inferred adaptNeg(x)
+                @test n == -1025 && precision(n) == 64
+                @test signbit(adaptNeg(BigFloat(0; precision=64)))
+                for z in (complex(x, y), Complex{Real}(x, y))
+                    @test condNeg(z, false) === z
+                    a, b = condNeg(z, true), adaptConj(z)
+                    @test a == complex(-1025, -513) && b == complex(1025, -513)
+                    @test precision.(reim(a)) == precision.(reim(b)) == (64, 32)
+                end
+                @test precision(BigFloat) == p
+            end
+        end
+    end
+
     @testset "Heterogeneous complex components" begin
         z = Complex{Real}(Float16(0), Int32(100_000))
         @test imag(adaptNeg(z)) == imag(adaptConj(z)) == -100_000

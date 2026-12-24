@@ -338,12 +338,14 @@ adaptMul(num2, num1, canonicalNaN)
 Negate `num`, throwing an `OverflowError` when negating the minimum value of a fixed-width
 signed integer. For a `Complex` input, this overflow check applies to all its components, 
 even when the declared component type is nonconcrete (in which case the result retains the
-individual types of the negated parts).
+individual types of the negated parts). For an input with `BigFloat` components, this 
+function preserves its stored precision.
 """
 function adaptNeg(num::T) where {T<:RealOrComplex}
     if T <: BitSInteger
         Base.Checked.checked_neg(num)
-    elseif T <: Complex && let C=real(T); (C <: BitTInteger || !isconcretetype(C)) end
+    elseif T <: Complex && 
+           let C=real(T); (C <: Union{BigFloat, BitTInteger} || !isconcretetype(C)) end
         x, y = adaptNeg(real(num)), adaptNeg(imag(num))
         genComplex(Val((isconcretetype∘real)(T)), x, y)
     else #>> Fallback for general real and complex negation
@@ -351,16 +353,28 @@ function adaptNeg(num::T) where {T<:RealOrComplex}
     end
 end
 
+function adaptNeg(num::BigFloat)
+    p = precision(num)
+    if p == precision(BigFloat)
+        -num
+    else
+        setprecision(BigFloat, p) do
+            -num
+        end
+    end
+end
+
 
 """
     adaptConj(num::Union{Complex, Real}) -> Union{Complex, Real}
 
-Return the conjugate of `num`. For `Complex` inputs with a fixed-width integer or 
-nonconcrete component type, keep the real part and apply [`adaptNeg`](@ref) only to the
+Return the conjugate of `num`. For `Complex` inputs with a fixed-width integer, `BigFloat`, 
+or nonconcrete component type, keep the real part and apply [`adaptNeg`](@ref) only to the
 imaginary part. For other inputs, this function falls back to calling `conj(num)`.
 """
 function adaptConj(num::T) where {T<:RealOrComplex}
-    if T <: Complex && let C=real(T); (C <: BitTInteger || !isconcretetype(C)) end
+    if T <: Complex && 
+       let C=real(T); (C <: Union{BigFloat, BitTInteger} || !isconcretetype(C)) end
         x, y = real(num), adaptNeg(imag(num))
         genComplex(Val((isconcretetype∘real)(T)), x, y)
     else
@@ -525,15 +539,8 @@ function checkNeg(num1::T, num2::T) where {T<:BitTInteger}
     end
 end
 
-function checkNeg(num1::AbstractFloat, num2::Union{AbstractFloat, Integer, Rational})
-    num1Flipped = if num1 isa BigFloat && precision(num1) > precision(BigFloat)
-        setprecision(()->(-num1), BigFloat, precision(num1))
-    else
-        -num1
-    end
-
-    checkEqual(num1Flipped, num2)
-end
+checkNeg(num1::AbstractFloat, num2::Union{AbstractFloat, Integer, Rational}) = 
+checkEqual(adaptNeg(num1), num2)
 
 checkNeg(num1::Union{Integer, Rational}, num2::AbstractFloat) = checkNeg(num2, num1)
 

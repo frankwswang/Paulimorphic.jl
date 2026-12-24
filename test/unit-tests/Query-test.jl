@@ -24,7 +24,16 @@ using Paulimorphic: MemoryChain, genMemory, updateNeuAccumulator!, NeuAccumulato
         setprecision(BigFloat, 8) do
             q = genMemory([big(258)//257])
             @test MemoryChain{BigFloat}(q)[1] == 1
+            dst = genMemory([BigFloat(0)])
+            chainBig = MemoryChain(dst)
+            chainBig[1] = only(q)
+            @test only(dst) == 1
+            @test only(genMemory(BigFloat, q)) == only(genMemory(BigFloat, only(q))) == 1
         end
+        z = Complex{Real}(Int64(2)^53 + 1, 0.5)
+        mixed = MemoryChain{Complex{Real}}(genMemory([z]), genMemory([1]))
+        @test mixed[1] isa eltype(mixed) && reim(mixed[1]) === reim(z)
+        @test mixed[2] isa eltype(mixed) && mixed[2] == 1
         @test_throws ArgumentError MemoryChain{Int}(genMemory(["a"]))
         @test_throws InexactError MemoryChain{Int}(genMemory([0.5]))[1]
         #> Empty chains

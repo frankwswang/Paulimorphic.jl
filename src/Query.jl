@@ -72,11 +72,11 @@ function Base.setindex!(mc::MemoryChain, val, i::Integer)
     @boundscheck checkbounds(mc, i)
     iSeg, iIdx = formatIndex(mc, i)
     seg = mc.seg[begin+iSeg-1]
-    setindex!(seg, val, firstindex(seg)+iIdx-1)
+    setindex!(seg, accurateConvert(eltype(seg), val), firstindex(seg)+iIdx-1)
 end
 
 """
-    genMemory(::T, obj) -> Memory{T}
+    genMemory(::Type{T}, obj) where {T} -> Memory{T}
 
     genMemory(obj::AbstractArray{T}) -> Memory{T}
 
@@ -85,11 +85,12 @@ end
 Return a `Memory{T}` filled with the (potentially converted) entries from `obj`. If `obj` 
 is not an `AbstractArray`, a one-element `Memory{T}` encapsulating `obj` will be returned.
 """
-genMemory(::Type{T}, arr::AbstractArray) where {T} = Memory{T}(arr|>vec)
+genMemory(::Type{T}, arr::AbstractArray) where {T} = 
+dumpTo!(Memory{T}(undef, length(arr)), arr)
 
 function genMemory(::Type{T}, obj) where {T}
     mem = Memory{T}(undef, 1)
-    mem[] = obj
+    mem[] = accurateConvert(T, obj)
     mem
 end
 

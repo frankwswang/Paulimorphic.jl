@@ -245,20 +245,25 @@ Return the product of `num1` and `num2` with adaptive overflow checking. For `Co
 inputs `a + b*im` and `c + d*im`, this function computes `a*c - b*d` and `a*d + b*c` with 
 separate scalar operations. When the inputs can be promoted to `$BitTInteger` (or 
 `$(Complex{<:BitTInteger})`), it will throw an `OverflowError` if any intermediate signed
-operation overflows. The result type follows the same promotion rule as [`adaptAdd`](@ref).
+operation overflows. For a complex input with a nonconcrete component type, the result
+retains the individual types of the computed parts. Otherwise the parts are promoted.
 
 For a `BigFloat` and a `$BitTInteger` input, this function uses the full stored 
 floating-point value and the exact integer value to perform multiplication, then rounds the 
 resulting product to the working precision. Multiplication by `false` returns a signed zero 
 even for `Inf` or `NaN`, following Julia's [strong-zero rule]($CONSTVAR!!strongZeroDocURL).
 
-For other types of inputs, this function falls back to calling `*(num1, num2)`.
+When multiplying a `BigFloat` and a rational number, the rational operand is rounded
+once from its exact value to the working precision before multiplication. For other
+types of inputs, this function falls back to calling `*(num1, num2)`.
 
 # Reproducibility
-The cross-platform guarantee and assumptions of [`adaptAdd`](@ref) also apply to this 
-function. Each floating-point product, sum and difference in complex multiplication
-rounds separately and no fused multiply-add operations are used. Similarly, 
-`canonicalNaN` determines whether the NaN components in the result are canonicalized.
+For identical built-in input types and stored values, reproducibility assumes IEEE 754
+arithmetic (round to nearest, ties to even; gradual underflow) and the default MPFR
+settings. Each floating-point product, sum and difference in complex multiplication
+rounds separately without fused multiply-add operations. NaN bit patterns are covered
+for reproducibility only when `canonicalNaN=true`. For user-defined types, reproducibility 
+also depends on their arithmetic and conversion implementations.
 
 # Examples
 ```jldoctest
@@ -321,6 +326,12 @@ end
 adaptMul(num1::BitTInteger, num2::BigFloat, canonicalNaN::Bool=true) = 
 adaptMul(num2, num1, canonicalNaN)
 
+adaptMul(num1::BigFloat, num2::Rational, canonicalNaN::Bool=true) = 
+adaptMul(num1, accurateConvert(BigFloat, num2), canonicalNaN)
+
+adaptMul(num1::Rational, num2::BigFloat, canonicalNaN::Bool=true) = 
+adaptMul(num2, num1, canonicalNaN)
+
 function adaptMul(num1::Real, num2::Complex{T}, canonicalNaN::Bool=true) where {T<:Real}
     x12 = adaptMul(num1, real(num2), false)
     y12 = adaptMul(num1, imag(num2), false)
@@ -339,7 +350,7 @@ Negate `num`, throwing an `OverflowError` when negating the minimum value of a f
 signed integer. For a `Complex` input, this overflow check applies to all its components, 
 even when the declared component type is nonconcrete (in which case the result retains the
 individual types of the negated parts). For an input with `BigFloat` components, this 
-function preserves its stored precision.
+function preserves the stored precision of each component.
 """
 function adaptNeg(num::T) where {T<:RealOrComplex}
     if T <: BitSInteger
@@ -368,9 +379,9 @@ end
 """
     adaptConj(num::Union{Complex, Real}) -> Union{Complex, Real}
 
-Return the conjugate of `num`. For `Complex` inputs with a fixed-width integer, `BigFloat`, 
-or nonconcrete component type, keep the real part and apply [`adaptNeg`](@ref) only to the
-imaginary part. For other inputs, this function falls back to calling `conj(num)`.
+Return the conjugate of `num`. Negating a fixed-width signed integer imaginary part
+throws an `OverflowError` on overflow. A `BigFloat` imaginary part retains its stored
+precision. Both rules also apply when the declared component type of `num` is nonconcrete.
 """
 function adaptConj(num::T) where {T<:RealOrComplex}
     if T <: Complex && 
@@ -386,7 +397,9 @@ end
 """
     condNeg(num::Union{Complex, Real}, flag::Bool) -> Union{Complex, Real}
 
-Call [`adaptNeg(num)`](@ref `adaptNeg`) when `flag` is `true`. Otherwise return `num`.
+Return `num` unchanged when `flag` is `false`; otherwise negate it. This function preserves 
+the stored precision of each `BigFloat` component and throws an `OverflowError` if negating 
+a fixed-width signed integer would overflow.
 """
 function condNeg(num::T, flag::Bool) where {T<:RealOrComplex}
     if T <: ComplexBitTInteger && (isconcretetype∘real)(T) && !(T <: Complex{Bool})
@@ -489,8 +502,8 @@ input is `Inf`, it only returns `true` when the other one is `-Inf`, and having 
 being `NaN` always results in `false`.
 
 # Reproducibility
-The cross-platform guarantee and assumptions of [`checkEqual`](@ref) apply to each 
-component of the inputs.
+For identical built-in input types and stored values, reproducibility assumes IEEE 754
+arithmetic (round to nearest, ties to even; gradual underflow) and default MPFR settings.
 
 # Examples
 ```jldoctest
@@ -561,13 +574,14 @@ checkNeg(num1::Complex, num2::Real) = checkNeg(num2, num1)
 """
     checkConj(num1::Union{Complex, Real}, num2::Union{Complex, Real}) -> Bool
 
-Return `true` if the real parts of `num1` and `num2` are equal under [`checkEqual`](@ref) 
-and their imaginary parts are opposites under [`checkNeg`](@ref). For two real inputs this 
-method falls back to calling `checkEqual(num1, num2)`.
+Return `true` if the real parts of `num1` and `num2` are equal and the imaginary parts are 
+opposites (i.e., mathematically additive inverse). Components are compared at their stored 
+precisions without a tolerance. Signed zeros are treated as equal, and a NaN component 
+always leads to `false`.
 
 # Reproducibility
-The cross-platform guarantee and assumptions of `checkEqual` apply to each component of the 
-inputs.
+For identical built-in input types and stored values, reproducibility assumes IEEE 754
+arithmetic (round to nearest, ties to even; gradual underflow) and default MPFR settings.
 
 # Examples
 ```jldoctest
@@ -717,11 +731,11 @@ end
 
 function accurateConvert(::Type{Complex{T}}, num::Complex) where {T<:Real}
     x, y = reim(num)
-    Complex(accurateConvert(T, x), accurateConvert(T, y))
+    Complex{T}(accurateConvert(T, x), accurateConvert(T, y))
 end
 
 accurateConvert(::Type{Complex{T}}, num::Real) where {T<:Real} = 
-Complex(accurateConvert(T, num), zero(T))
+Complex{T}(accurateConvert(T, num))
 
 function accurateConvert(::Type{T}, num::Complex) where {T<:Real}
     isreal(num) ? accurateConvert(T, real(num)) : convert(T, num)

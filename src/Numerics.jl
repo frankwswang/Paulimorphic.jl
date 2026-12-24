@@ -723,30 +723,6 @@ neumaierSum(arr::AbstractArray{T}) where {T<:RealOrComplex} =
 neumaierSum(T, arr)
 
 
-function accurateConvert(::Type{BigFloat}, num::Rational)
-    n = numerator(num)
-    #> Keep both integers exact so only the quotient is rounded
-    BigFloat(n; precision=ndigits(n, base=2)) / big(denominator(num))
-end
-
-function accurateConvert(::Type{Complex{T}}, num::Complex) where {T<:Real}
-    x, y = reim(num)
-    Complex{T}(accurateConvert(T, x), accurateConvert(T, y))
-end
-
-accurateConvert(::Type{Complex{T}}, num::Real) where {T<:Real} = 
-Complex{T}(accurateConvert(T, num))
-
-function accurateConvert(::Type{T}, num::Complex) where {T<:Real}
-    isreal(num) ? accurateConvert(T, real(num)) : convert(T, num)
-end
-
-accurateConvert(::Type{T}, num) where {T} = convert(T, num)
-
-accurateConvert(::Type{AbstractFloat}, num::T) where {T<:Real} = 
-accurateConvert(float(T), num)
-
-
 #>-- Reference(s) --<#
 #> [DOI] 10.48550/arXiv.1904.09481
 """

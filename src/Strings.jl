@@ -932,6 +932,51 @@ function listTerms(h::PauliSum, copyStr::Bool=true)
 end
 
 
+"""
+    dissectTerms(finalizer::F, ::Type{C}, 
+                 terms::AbstractVector{<:Union{PauliStr, PauliSum}}, 
+                 passStoredStr::Bool=false
+                 ) where {F<:Union{Function, Type}, C<:Complex{<:SignedReal}} -> 
+    Pair{Memory{PauliStr}, Memory{C}}
+
+Dissect `terms` into two new buffers and return `strs => coeffs`, where `coeffs[i]` is the 
+coefficient associated with `strs[i]`. Each bare [`PauliStr`](@ref) contributes one string 
+with initial coefficient `one(C)`. Each [`PauliSum`](@ref) contributes its 
+strings and coefficients in stored order. The buffers preserve the order of `terms`, 
+including repeated strings and terms with zero coefficients.
+
+For each term, this function stores the string `s` in `strs` and the value of 
+`finalizer(s => c)` converted to `C` in `coeffs`. The choice of `s` and `c` depends on 
+`passStoredStr`:
+- With `passStoredStr=false` (default), `s` is a fresh copy of the input string with 
+  its phase reset to unity. The coefficient `c` includes the phase of the input string.
+  Phase absorption uses the original coefficient type before `finalizer` is called.
+- With `passStoredStr=true`, `s` is the input string with its phase intact, and `c` is 
+  the original coefficient.
+
+A specialized fast path of this function is `dissectTerms(last, C, terms, true)`, which 
+directly converts the coefficients to `C` while leaving phase absorption and the merging of 
+repeated strings to the `PauliSum` constructor.
+
+!!! warning
+    With `passStoredStr=true`, mutating a string in `finalizer` or through `strs` also 
+    mutates the corresponding string in `terms`.
+
+# Examples
+```jldoctest
+julia> s = pauli"iZ";
+
+julia> strs, coeffs = Paulimorphic.dissectTerms(last, Complex{Int}, [s]);
+
+julia> only(strs) == pauli"Z" && only(coeffs) == im
+true
+
+julia> strs, coeffs = Paulimorphic.dissectTerms(last, Complex{Int}, [s], true);
+
+julia> only(strs) === s && only(coeffs) == 1
+true
+```
+"""
 function dissectTerms(finalizer::F, ::Type{C}, terms::AbstractVector{<:PauliStrOrSum}, 
                       passStoredStr::Bool=false) where 
                      {F<:AbstractCallable, C<:Complex{<:SignedReal}}
@@ -939,48 +984,27 @@ function dissectTerms(finalizer::F, ::Type{C}, terms::AbstractVector{<:PauliStrO
     strs = Memory{PauliStr}(undef, nStr)
     coeffs = Memory{C}(undef, nStr)
 
-    i = 1
-    for term in terms #> No `@inbounds` as `terms` might change during the iteration
-        i = fillPauliTerms!(finalizer, strs, coeffs, i, term, passStoredStr)
-    end
-
-    strs => coeffs
-end
-#> An specialized method for using `dissectTerms` to extract Pauli strings and coefficients
-function dissectTerms(::typeof(Base.last), ::Type{C}, 
-                      terms::AbstractVector{<:PauliStrOrSum}, passStoredStr::Bool=false
-                      ) where {C<:Complex{<:SignedReal}}
-    nStr = mapreduce(countStrings, +, terms, init=0)
-    strs = Memory{PauliStr}(undef, nStr)
-    coeffs = Memory{C}(undef, nStr)
-
-    i = 1
     unitIdx = 0
+    i = 1
     for term in terms #> No `@inbounds` as `terms` might change during the iteration
-        nestedScope = term isa PauliSum
-        for j in (nestedScope ? (1:countStrings(term)) : true)
-            str, coeff = if nestedScope
-                strLocal, coeffLocal = indexTerm(term, j, !passStoredStr)
-                strLocal, accurateConvert(C, coeffLocal)
+        if finalizer isa typeof(Base.last) && passStoredStr && term isa PauliStr
+            #> An specialized fast path of using `dissectTerms` for direct dissection
+            strs[begin+i-1] = term
+            #> Reuse the unit coefficient of the first bare PauliStr
+            if iszero(unitIdx)
+                unitIdx = i
+                coeffs[begin+i-1] = one(C)
             else
-                unit = if iszero(unitIdx)
-                    unitIdx = i
-                    one(C)
-                else #> Reuse the unit coefficient of the first bare PauliStr
-                    coeffs[begin+unitIdx-1]
-                end
-                (passStoredStr ? term : PauliStr(term)), unit
+                coeffs[begin+i-1] = coeffs[begin+unitIdx-1]
             end
-
-            strs[begin+i-1] = str
-            coeffs[begin+i-1] = coeff
             i += 1
+        else
+            i = fillPauliTerms!(finalizer, strs, coeffs, i, term, passStoredStr)
         end
     end
 
     strs => coeffs
 end
-
 
 function fillPauliTerms!(finalizer::F, strs::AbstractVector{PauliStr}, 
                          coeffs::AbstractVector{C}, i::Int, term::PauliStrOrSum, 

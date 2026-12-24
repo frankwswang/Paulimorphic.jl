@@ -240,6 +240,9 @@ end
         @test combine(last, Float64, [sIZ]; passStoredStr) == combine(Float64, [sIZ]) == hIZ
         @test combine(last, Float64, [hRaw]; passStoredStr) == hIZ
     end
+    #>> Check the phase before the constructor can absorb it
+    strs, coeffs = dissectTerms(last, Complex{Int}, [sIZ, sX])
+    @test strs == [sZ, sX] && coeffs == [im, 1]
     #>> Ownership: only `passStoredStr=true` hands `f` the strings stored in `terms`
     seen = PauliStr[]
     record = pair -> (push!(seen, pair.first); 1)
@@ -252,6 +255,11 @@ end
     indexTerm(hEdge8, 1, false).first.phase = negRea #> `hEdge8` stores `-X => -128`
     @test_throws OverflowError combine(last, Int, [hEdge8])
     @test combine(last, Int, [hEdge8]; passStoredStr=true) == PauliSum([sX], [128])
+    #>> The coefficient fits in Int8 only after absorbing the phase in Int16
+    hEdge16 = PauliSum([sX], Int16[128])
+    indexTerm(hEdge16, 1, false).first.phase = negRea
+    @test combine(last, Int8, [hEdge16]) == PauliSum([sX], Int8[-128])
+    @test_throws InexactError combine(last, Int8, [hEdge16]; passStoredStr=true)
     #>> Elements holding other than one string (a multi-term or an empty `PauliSum`) 
     #>> followed by other elements; the result does not depend on their order
     hXZ, hY3 = PauliSum([sX, sZ], [1.0, 2.0]), PauliSum([pauli"Y"], [3.0])

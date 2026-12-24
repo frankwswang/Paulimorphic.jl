@@ -175,8 +175,8 @@ falls back to calling the second method with all the terms encapsulated into the
 
 !!! info
     In the first method, `T` specifies the core type of the returned `PauliSum`. The 
-    coefficients are first converted to `Complex{C}`, then merged according to the
-    [`PauliSum`](@ref) constructor's precision rules. If `eltype(terms)` admits a single
+    coefficients are first converted to `Complex{C}`, then merged according to the 
+    [`PauliSum`](@ref) constructor's precision rules. If `eltype(terms)` admits a single 
     concrete type `PauliSum{C}`, that type determines `C`. Otherwise, `C` is obtained by 
     promoting the core types of the `PauliSum` instances in `terms` at runtime. Bare 
     `PauliStr` instances do not participate in this promotion. If neither `eltype(terms)` 
@@ -230,8 +230,12 @@ true
 ```
 
 !!! info
-    The returned value of this function (for any of its methods) is invariant under the 
-    permutation of `terms`, and it also does not reference any data in `terms`.
+    For the first two methods, permuting `terms` leaves the returned `PauliSum` unchanged.
+    The same holds for the third method if `f` leaves `terms` and `strCoeffPair.first` 
+    unchanged and returns the same coefficient for a given `strCoeffPair` regardless of 
+    the order in which `f` receives the pairs.
+
+    For all three methods, the returned `PauliSum` owns a copy of each Pauli string.
 """
 function combine(f::F, ::Type{T}, terms::AbstractVector{<:PauliStrOrSum}, 
                  simplification::Bool=true; passStoredStr::Bool=false
@@ -651,13 +655,17 @@ mul(promoteCoreType(h1, h2), h1, h2, simplification)
     h * coeff -> PauliSum
     coeff * h -> PauliSum
 
-Multiply `h` by a coefficient `coeff`, returning a new `PauliSum` (in the canonical form) 
-whose coefficient type is automatically promoted. If `simplification=true`, the same 
-simplification procedure used by the `PauliSum` constructor (when the same-named argument 
-is set to `true`) is applied to the result; in particular, scaling by an exact zero then 
-returns an empty `PauliSum` as the zero operator, whereas with `simplification=false`, 
-every term is retained with a zero coefficient. For in-place scaling without type 
-promotion, see [`scale!`](@ref).
+Multiply `h` by `coeff` and return a new `PauliSum` in the canonical form. The second 
+method determines the core type by promotion. Both methods pass `simplification` to 
+the [`PauliSum`](@ref) constructor as the same-name argument.
+
+If all coefficients of `h` remain finite after conversion to the type used for 
+multiplication, scaling it by zero with this function returns an empty `PauliSum` when 
+`simplification=true` and a `PauliSum` retaining each distinct string with a zero 
+coefficient when `simplification=false`. In contrast, when `h` produces nonfinite 
+coefficients after the conversion, scaling it by zero can produce a `NaN` coefficient, 
+which will persist in the returned `PauliSum`, regardless of the value of `simplification`. 
+For in-place scaling without type promotion, see [`scale!`](@ref).
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 

@@ -231,6 +231,25 @@ end
           toMatrix(PauliSum(hOver, false)) == [0 100; 100 0]
 end
 
+@testset "Matrix entry precision" begin
+    setprecision(BigFloat, 8) do
+        h = PauliSum([pauli"X"], [big(258)//257])
+        @test toMatrix(BigFloat, h)[2, 1] == 1
+        x = BigFloat(1025; precision=64)
+        h = PauliSum([pauli"I", pauli"X"], [x, x])
+        m = toMatrix(h)
+        @test m[1, 1] == m[2, 1] == 1025
+        @test precision(real(m[1, 1])) == 64
+        c = complex(x, BigFloat(513; precision=32))
+        m = toMatrix(PauliSum([pauli"Z"], [c]))
+        @test m[1, 1] == c && m[2, 2] == complex(-1025, -513)
+        @test precision.(reim(m[2, 2])) == (64, 32)
+        @test precision(BigFloat) == 8
+        h = PauliSum([pauli"I", pauli"Z"], [x, BigFloat(-1024)])
+        @test iszero(toMatrix(h)[1, 1])
+    end
+end
+
 @testset "toMatrix" begin
     syms = [symI, symX, symY, symZ]
     phases = [posRea, posImg, negRea, negImg]

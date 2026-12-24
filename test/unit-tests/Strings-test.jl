@@ -372,6 +372,35 @@ end
         @test only(PauliSum(fill(pauli"X", 2), vals).coeff) == 1
     end
 
+    setprecision(BigFloat, 8) do
+        #> Only the selected terms count towards a sum
+        selected = @inferred sumCoeffs(t->real(t.second) > 0, distinct)
+        @test selected == 1025 && precision(real(selected)) == 64
+        @test iszero(@inferred sumCoeffs(_->false, distinct))
+        @test precision(real(@inferred sumCoeffs(distinct))) == 8
+
+        #> The dictionary retains a lone term until another one is added to its key
+        cache = Paulimorphic.PauliTermDict{BigFloat}()
+        Paulimorphic.updateNeuAccumulator!(cache, pauli"X"=>first(vals))
+        lone = only(Paulimorphic.combinePauliTerms!(cache).coeff)
+        @test lone == 1025 && precision(real(lone)) == 64
+        for x in vals
+            Paulimorphic.updateNeuAccumulator!(cache, pauli"X"=>x)
+        end
+        @test iszero(countStrings(Paulimorphic.combinePauliTerms!(cache)))
+
+        #> Accumulate exact terms before converting either component to BigFloat
+        q = big(258)//257
+        c = complex(q, -q)
+        exact = PauliSum([pauli"X"], [c])
+        @test (@inferred sumCoeffs(exact, BigFloat)) == complex(1, -1)
+        @test only(PauliSum(BigFloat, exact).coeff) == complex(1, -1)
+        merged = PauliSum(BigFloat, fill(pauli"X", 2), [q, -one(q)])
+        @test only(merged.coeff) == 255//65536
+        separate = PauliSum([pauli"X", pauli"Z"], [q, -one(q)])
+        @test sumCoeffs(separate, BigFloat) == 255//65536
+    end
+
     #> Sub-`T` cancellation survives the extended-precision merge (accuracy-contract pin)
     @test PauliSum(Float32, fill(pauli"X", 2), [1.0 + 2.0^-26, -1.0]).coeff == 
           Complex{Float32}[1.4901161f-8]

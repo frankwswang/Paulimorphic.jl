@@ -536,7 +536,7 @@ end
 A Pauli-term dictionary (aliasing `Base.Dict`) whose keys are `PauliStr`. For each key 
 `pStr`, the stored value is a `coeffPair::NTuple{2, Complex{T}}`, in which the first 
 element is the naive (summed) value of a coefficient associated with `pStr`, and the second 
-element is the residue value for that coefficient. As a result, `sum(coeffPair)` yields the 
+element is the accumulated residue. Correspondingly, the sum of `coeffPair` yields the 
 total value of the associated coefficient.
 """
 const PauliTermDict{T<:SignedReal} = NeuAccumulator{PauliStr, Complex{T}}
@@ -605,13 +605,14 @@ For floating-point precisions, the accumulation is realized by
 [Neumaier summation](https://doi.org/10.1002/zamm.19740540106), and then the coefficient is 
 converted to `Complex{T}`. When accumulating in `Complex{BigFloat}`, the coefficient 
 components of mergeable terms are rounded to the working precision of `BigFloat` before the 
-accumulation; a term that needs no merging retains its stored precision subject to phase 
-absorption and conversion. For exact coefficient types (e.g., `Rational`), the accumulation 
-uses exact addition. Within each sub-multiset of equal strings, coefficient values 
-determine the accumulation order. Thus, the constructed `res` depends only on the multiset 
-of input terms, regardless of their positions in `coeffs`. Finally, the Pauli terms in a 
-constructed `PauliSum` are stored (and indexed) in strictly ascending order of their 
-strings (by `isless(::PauliStr, ::PauliStr)`).
+accumulation (the conversion of a rational component only rounds its exact value once); a 
+term that needs no merging retains its stored precision subject to phase absorption and 
+conversion. For exact coefficient types (e.g., `Rational`), the accumulation uses exact 
+addition. Within each sub-multiset of equal strings, coefficient values determine the 
+accumulation order. Thus, the constructed `res` depends only on the multiset of input 
+terms, regardless of their positions in `coeffs`. Finally, the Pauli terms in a constructed 
+`PauliSum` are stored (and indexed) in strictly ascending order of their strings 
+(by `isless(::PauliStr, ::PauliStr)`).
 
 # Canonical form and simplified form
 The internal layout of the `PauliSum` returned by this constructor, where the `PauliStr` 
@@ -725,7 +726,6 @@ struct PauliSum{T<:SignedReal} <: DiscreteOperator
             k = 1
             mergedSize = 0
             @inbounds while k <= inputSize #>> Each run of equal strings starts from `k`
-                firstTerm = k
                 str = sBuffer[begin+k-1]
                 acc = cBuffer[begin+k-1]
                 accResidue = zero(acc)
@@ -737,29 +737,33 @@ struct PauliSum{T<:SignedReal} <: DiscreteOperator
                     k += 1
                 end
 
-                #> Do not round a stored `BigFloat` coefficient when no addition took place
-                coeff = if extC === Complex{BigFloat} && k == firstTerm + 1
-                    canonicalizeNaN(acc)
-                else
-                    absorbResidue(acc, accResidue)
-                end
+                coeff = finishNeumaierSum(acc, accResidue)
 
                 #> Terms with zero coefficients are dropped only when `simplification=true`
-                if !(simplification && iszero(coeff |> Complex{T}))
+                if !(simplification && (iszero∘accurateConvert)(Complex{T}, coeff))
                     mergedSize += 1
                     sBuffer[begin+mergedSize-1] = str
                     cBuffer[begin+mergedSize-1] = coeff
                 end
             end
 
-            if mergedSize == inputSize #>> No duplicates and no dropped terms
+            noMerging = (mergedSize == inputSize) #>> `true`: No duplicates or dropped terms
+
+            if noMerging
                 sRes = sBuffer
-                cRes = cBuffer
             else
                 sRes = Memory{PauliStr}(undef, mergedSize)
-                cRes = Memory{Complex{T}}(undef, mergedSize)
                 copyto!(sRes, firstindex(sRes), sBuffer, firstindex(sBuffer), mergedSize)
-                copyto!(cRes, firstindex(cRes), cBuffer, firstindex(cBuffer), mergedSize)
+            end
+
+            if noMerging && extC === Complex{T}
+                cRes = cBuffer
+            else
+                cRes = Memory{Complex{T}}(undef, mergedSize)
+                @inbounds for i in 1:mergedSize
+                    #> The summed-over coefficients need to be converted to `Complex{T}`
+                    cRes[begin+i-1] = accurateConvert(Complex{T}, cBuffer[begin+i-1])
+                end
             end
         end
 
@@ -833,12 +837,18 @@ function Base.:(==)(pSum1::PauliSum, pSum2::PauliSum)
 end
 
 #> Internal method for constructing `PauliSum` from `PauliTermDict`
-function combinePauliTerms!(termDict::PauliTermDict)
-    filter!(pair->!(iszero∘sum)(pair.second), termDict)
-    coeffs = map((collect∘values)(termDict)) do (coeffSum, sumResidue)
-        absorbResidue(coeffSum, sumResidue)
+function combinePauliTerms!(termDict::PauliTermDict{T}) where {T<:SignedReal}
+    nTermMax = length(termDict)
+    pStrs = sizehint!(PauliStr[], nTermMax)
+    coeffs = sizehint!(Complex{T}[], nTermMax)
+
+    for (str, pair) in termDict
+        coeff = finishNeumaierSum(pair...)
+        iszero(coeff) && continue
+        push!(pStrs, str)
+        push!(coeffs, coeff)
     end
-    pStrs = (collect∘keys)(termDict)
+
     res = PauliSum(pStrs, coeffs) #> Keys that differ only by their phases are merged here
     empty!(termDict)
     res
@@ -964,7 +974,7 @@ function finalizePauliTerm(finalizer::F, ::Type{C},
     s, c = term
     sLocal = passStoredStr ? s : PauliStr(s)
     cLocal = passStoredStr ? c : transferPhase!(sLocal, c).second
-    sLocal => convert(C, finalizer(sLocal => cLocal))
+    sLocal => accurateConvert(C, finalizer(sLocal => cLocal))
 end
 
 
@@ -2236,8 +2246,10 @@ The accumulation is performed at the precision level of
 `complex($(extendType|>repr)(R, T))` and converted to `Complex{R}` only once at the end. 
 For floating-point precisions, the selected coefficients are accumulated via 
 [Neumaier summation](https://doi.org/10.1002/zamm.19740540106), following the term order of 
-`h`. When accumulating in `Complex{BigFloat}`, each selected component is rounded to the
-working precision before summation, and input rounding is excluded from compensation.
+`h`. A single selected coefficient retains its stored precision subject to conversion.
+When accumulating two or more coefficients in `Complex{BigFloat}`, each component is 
+rounded to the working precision before summation, and input rounding is excluded from 
+compensation. Conversion of a rational component to `BigFloat` rounds its exact value once.
 By default, `checkForm::Bool=true` so that `h` is required to be in the canonical form 
 (verified via [`isCanonical`](@ref)) and `sumCoeffs(h) == sumCoeffs(PauliSum(h))` as long 
 as `h` only has finite (non `NaN`) coefficients. For exact coefficient types (e.g., 
@@ -2261,7 +2273,8 @@ function sumCoeffs(selector::F, h::PauliSum{T}, ::Type{R}=T; checkForm::Bool=tru
     checkPauliOpForm(h, checkForm)
     nTerm = countStrings(h)
     scope = (i for i in 1:nTerm if selector(h.str[begin+i-1] => h.coeff[begin+i-1])::Bool)
-    neumaierSum(i->h.coeff[begin+i-1], accuT, scope) |> Complex{R}
+    total = neumaierSum(i->h.coeff[begin+i-1], accuT, scope)
+    accurateConvert(Complex{R}, total)
 end
 
 sumCoeffs(h::PauliSum{T}, ::Type{R}=T; checkForm::Bool=true

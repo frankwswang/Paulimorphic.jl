@@ -114,12 +114,22 @@ end
 
 
 #> Can be used for array copying when `a .= b` fails for two arrays with mismatched axes
-function dumpTo!(dst::AbstractArray, src, iStart::Integer=firstindex(dst))
-    if src isa AbstractArray
-        copyto!(dst, iStart, src, firstindex(src), length(src))
-    else
-        fill!(dst, src)
+function dumpTo!(dst::AbstractArray{T}, src::AbstractArray{T}, 
+                 iStart::Integer=firstindex(dst)) where {T}
+    copyto!(dst, iStart, src, firstindex(src), length(src))
+end
+
+function dumpTo!(dst::AbstractArray{T}, src, _::Integer=firstindex(dst)) where {T}
+    fill!(dst, accurateConvert(T, src))
+    dst
+end
+
+function dumpTo!(dst::AbstractArray{T}, src::AbstractArray, 
+                 iStart::Integer=firstindex(dst)) where {T}
+    for i in 1:length(src)
+        dst[iStart+i-1] = accurateConvert(T, src[begin+i-1])
     end
+    dst
 end
 
 

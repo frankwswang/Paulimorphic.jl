@@ -847,13 +847,10 @@ function formatMolecularInteData(::PairedOrder, inteData::MolInteTensor1B2B{T},
     prefactor = inv(2|>eleT)
 
     for j in 0:offset, i in 0:offset
-        correction = zero(eleT)
-        sumResidue = zero(eleT)
-        for k in 0:offset #> No correction contribution from cross-spin two-body integrals
-            val = eleT(inte2B[begin+i, begin+k, begin+k, begin+j])
-            correction, sumResidue = neumaierAdd(correction, val, sumResidue)
+        #> No correction contribution from cross-spin two-body integrals
+        correction = neumaierSum(eleT, 0:offset) do k
+            inte2B[begin+i, begin+k, begin+k, begin+j]
         end
-        correction = absorbResidue(correction, sumResidue)
         newInte1B[begin+i, begin+j] = inte1B[begin+i, begin+j] - prefactor * correction
     end
 

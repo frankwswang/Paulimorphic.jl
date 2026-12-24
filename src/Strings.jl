@@ -908,7 +908,7 @@ function setCoeff!(h::PauliSum, coeff::SRealOrComplex, i::Integer, copyStr::Bool
     iInt = toBitIntData(i, :i)
     nTerm = length(h.str)
     1 <= iInt <= nTerm || throw(DomainError(i, "`i` must be in 1:$nTerm."))
-    h.coeff[begin+iInt-1] = coeff
+    h.coeff[begin+iInt-1] = accurateConvert(eltype(h.coeff), coeff)
     indexTerm(h, iInt, copyStr)
 end
 

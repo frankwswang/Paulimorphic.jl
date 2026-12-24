@@ -532,6 +532,13 @@ end
 end
 
 @testset "setCoeff!" begin
+    setprecision(BigFloat, 8) do
+        q = big(258)//257
+        hBig = PauliSum(BigFloat, [pauli"X"])
+        @test setCoeff!(hBig, q, 1).second == 1
+        @test setCoeff!(hBig, complex(q, -q), 1).second == complex(1, -1)
+    end
+
     h = PauliSum([pauli"XX", pauli"IZ", pauli"ZI"], [1.0, 2.0, 3.0])
     #> Canonical order (weight, then highest differing site): ZI, IZ, XX
 
@@ -863,8 +870,13 @@ end
     #> a sum that is not in the canonical form is rejected unless the check is lifted
     #>> Canonical subsets of a canonical sum are accepted
     @test sumCoeffs(curtail(h, 2.0)) == Complex(5.0)
-    #>> Retained zero-coefficient terms (canonical, not simplified) are accepted and do 
-    #>> not alter the result: after `setCoeff!`, or kept by `simplification=false`
+    #>> Retained zeros count as summands even when the operator is in canonical form
+    setprecision(BigFloat, 8) do
+        x = BigFloat(1025; precision=64)
+        withZero = PauliSum([pauli"X", pauli"Z"], [x, zero(BigFloat)], false)
+        @test sumCoeffs(withZero) == 1024
+        @test sumCoeffs(PauliSum(withZero)) == 1025
+    end
     hs = PauliSum([pauli"X", pauli"Z"], [1.0, 2.0])
     setCoeff!(hs, 0.0, 1)
     @test isCanonical(hs) && sumCoeffs(hs) == sumCoeffs(PauliSum(hs)) == Complex(1.0)

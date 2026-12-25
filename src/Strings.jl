@@ -1543,13 +1543,13 @@ coefficient `c` is kept when
     $(evalMagnitude|>repr)(c) >  threshold    # `inclusive == false`
     $(evalMagnitude|>repr)(c) >= threshold    # `inclusive == true`
 
-By default (`relative=false`), `threshold` is `tolerance` itself 
-(`tolerance` must be non-negative. ), with its original type and value. 
+The argument `tolerance` must be non-negative. By default (`relative=false`),
+`threshold` is `tolerance` itself, with its original type and value.
 
-When `relative=true` and `h` is nonempty, `scalar=maximum($(evalMagnitude|>repr), h.coeff)` 
-is multiplied with `tolerance` and their product is `tolerance`. Additionally, when 
-`isone(scalar)`, `threshold` falls back to `tolerance`; when `isone(tolerance)`, 
-`threshold` falls back to `scalar`.
+When `relative=true`, `h` is nonempty, and `tolerance` is nonzero, let
+`scalar=maximum($(evalMagnitude|>repr), h.coeff)`. If `isone(scalar)`, both settings of
+`relative` use `tolerance` directly as `threshold`. Otherwise, `threshold` is set to 
+`scalar` when `isone(tolerance)` and the product `tolerance * scalar` in all other cases.
 
 A zero tolerance always gives a zero threshold without computing the maximum.
 For `T<:$IEEE754Float`, computing the relative threshold with a nonzero tolerance
@@ -1587,7 +1587,7 @@ function curtail(h::PauliSum{T}, tolerance::Real=(T<:AbstractFloat ? 8eps(T) : z
         throw(OverflowError("The largest coefficient magnitude overflows `$T`."))
     end
 
-    #> Directly multiplying by one can round the tolerance and change which terms tie
+    #> Multiplying by one can round the other operand and change which terms tie
     threshold = if isone(scalar)
         tolerance
     elseif isone(tolerance)

@@ -1012,6 +1012,15 @@ end
         end
     end
 
+    #> Multiplying 257.0 by one(BigFloat) at eight bits would round the maximum to 256
+    setprecision(BigFloat, 8) do
+        hMax = PauliSum([pauli"X", pauli"Z"], [257.0, 256.0])
+        largest = PauliSum([pauli"X"], [257.0])
+        tol = one(BigFloat)
+        @test curtail(hMax, tol; relative=true) == PauliSum(Float64)
+        @test curtail(hMax, tol; relative=true, inclusive=true) == largest
+    end
+
     #> Fractional thresholds remain valid for integer coefficients
     hInt = PauliSum([pauli"X", pauli"Z"], [3, 1])
     @test curtail(hInt, 1.5) == PauliSum([pauli"X"], [3])

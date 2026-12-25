@@ -2414,7 +2414,7 @@ julia> sumCoeffs(term->countWeight(term.first) < 2, h) #> Weight-1 terms: 1.0 + 
 1.0 + 0.0im
 ```
 
-!!! note "Effect of zero coefficients summation"
+!!! note "Effect of zero coefficients on the sum"
     Selected zero coefficients count as summands. Thus, removing terms with zero 
     coefficients may change the sign of a zero-valued real or imaginary component of the 
     final coefficient sum returned by this function.

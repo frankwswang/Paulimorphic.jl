@@ -323,7 +323,7 @@ end
     @test countStrings(curtail(h, cxMagnitude; inclusive=true)) == 1
     @test countStrings(curtail(h, prevfloat(cxMagnitude))) == 1
 
-    #> The frustration edge weight `1.0 * evalMagnitude(cx)` lands on the threshold as well
+    #> The coefficient product `1.0 * cx` has magnitude `cxMagnitude`
     h2 = PauliSum([pauli"X", pauli"Z"], [cx, 1.0])
     vertices, edges = getFrustrationInfo(h2, cxMagnitude)
     @test vertices == [pauli"Z", pauli"X"] && isempty(edges)

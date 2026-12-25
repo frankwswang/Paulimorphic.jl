@@ -140,7 +140,7 @@ function formatPauliOpMatInfo(::Type{T}, h::PauliSum, nSite::Int=countSites(h);
         phaseY = PhaseFactor(count_ones(xMask & zMask) & 3) #> Compute im^nPauliY
         phase = mul(str.phase, phaseY)
         coeff = accurateConvert(coeffT, h.coeff[begin+k-1])
-        phase == posRea || (coeff = adaptMul( coeff, (coeffT∘evalPhase)(phase) ))
+        coeff = applyPhase(coeff, phase)
         xMasks[begin+k-1] = xMask
         zMasks[begin+k-1] = zMask
         coeffs[begin+k-1] = coeff

@@ -22,34 +22,32 @@ partitioning it into mutually commuting groups.
 This method also supports returning an approximate frustration graph through the optional 
 argument `edgeThreshold::Real`. Specifically, an edge `(i, j)` is included in `edges` only 
 if the `i`-th and `j`-th `PauliStr` in `vertices` anticommute *and* the magnitude of their 
-coefficient product `c_ij` clears `edgeThreshold`:
+coefficient product `c_ij` as the edge weight passing a non-negative `edgeThreshold`:
 
     $(evalMagnitude|>repr)(c_ij) >  edgeThreshold    # `inclusive == false`
     $(evalMagnitude|>repr)(c_ij) >= edgeThreshold    # `inclusive == true`
 
-Additionally, keyword `inclusive` selects whether the `c_ij` that equals `edgeThreshold` 
-exactly is kept (`>=`) or dropped (`>`). When `edgeThreshold = 0`, `inclusive = true` 
-will also admit anticommuting terms even when their coefficient product is exactly zero, 
-whereas `inclusive = false` excludes them. A negative `edgeThreshold` throws an 
-`ArgumentError`. To prune *vertices* (terms) by their own magnitude beforehand, apply 
-[`curtail`](@ref) to `h` first.
+If the coefficient product `c_ij` rounds to zero, the edge weight is also set to zero. In 
+that case, the edge is included only when `edgeThreshold` is zero and `inclusive=true`. For 
+coefficients with fixed-width signed integer components, any integer overflow while 
+computing the coefficient product throws an `OverflowError`. To prune vertices by their own 
+coefficient magnitude beforehand, apply [`curtail`](@ref) to `h` first.
 """
-function getFrustrationInfo(h::PauliSum, edgeThreshold::Real=0; inclusive::Bool=false)
+function getFrustrationInfo(h::PauliSum{T}, edgeThreshold::Real=0; inclusive::Bool=false
+                            ) where {T<:SignedReal}
     edgeThreshold < 0 && throw(ArgumentError("`edgeThreshold` must be non-negative."))
 
-    magnitudes = map(evalMagnitude, h.coeff)
     validNodes = [PauliStr(str) for str in h.str]
-    nodeNum = length(validNodes)
-    validEdges = NTuple{2, Int}[]
-
-    for i in 1:(nodeNum-1), j in (i+1):nodeNum
-        weight = magnitudes[begin+i-1] * magnitudes[begin+j-1]
-        bl = inclusive ? weight >= edgeThreshold : weight > edgeThreshold
-        bl && getFrustrationInfoCore!(validEdges, validNodes, (i, j))
+    coeffs = h.coeff
+    function keepEdge(i::Int, j::Int)
+        product = adaptMul(coeffs[begin+i-1], coeffs[begin+j-1])
+        weight = evalMagnitude(product)
+        inclusive ? (weight >= edgeThreshold) : (weight > edgeThreshold)
     end
 
-    validNodes => validEdges
+    validNodes => collectFrustrationEdges(keepEdge, validNodes)
 end
+
 
 """
     getFrustrationInfo(strings::AbstractVector{PauliStr}) -> 
@@ -66,28 +64,28 @@ where `edges::Vector{NTuple{2, Int}}` lists the anticommuting pairs as one-based
 pairs `(i, j)`, `i < j`, indexing into `strings` in the given order.
 """
 function getFrustrationInfo(strings::AbstractVector{PauliStr})
-    nodeNum = length(strings)
-
-    validEdges = NTuple{2, Int}[]
-    for i in 1:(nodeNum-1), j in i+1:nodeNum
-        getFrustrationInfoCore!(validEdges, strings, (i, j))
-    end
-
-    strings => validEdges
+    strings => collectFrustrationEdges(Returns(true), strings)
 end
 
-"""
-    getFrustrationInfoCore!(validEdges::AbstractVector{NTuple{2, Int}}, 
-                            strings::AbstractVector{PauliStr}, edge::NTuple{2, Int}) -> Pair
 
-Core function for [`getFrustrationInfo`](@ref). It tests the single candidate 
-`edge = (i, j)` (one-based indices into `strings`) and pushes `(i, j)` onto `validEdges` if 
-`strings[i]` and `strings[j]` anticommute. It returns `strings => validEdges`.
 """
-function getFrustrationInfoCore!(validEdges::AbstractVector{NTuple{2, Int}}, 
-                                 strings::AbstractVector{PauliStr}, 
-                                 edge::NTuple{2, Int}) #> One-based index
-    i, j = edge
-    checkAntiCom(strings[begin+i-1], strings[begin+j-1]) && push!(validEdges, (i, j))
-    strings => validEdges
+    collectFrustrationEdges(keepEdge::F, strings::AbstractVector{PauliStr}
+                            ) where {F<:$AbstractCallable} ->
+    Vector{NTuple{2, Int}}
+
+Return the one-based index pairs `(i, j)` with `i < j` for which the corresponding Pauli
+strings anticommute and `keepEdge(i, j)` returns `true`. Only anticommuting pairs are
+passed to `keepEdge`.
+"""
+function collectFrustrationEdges(keepEdge::F, strings::AbstractVector{PauliStr}
+                                 ) where {F<:AbstractCallable}
+    nodeNum = length(strings)
+    validEdges = NTuple{2, Int}[]
+
+    for i in 1:(nodeNum-1), j in (i+1):nodeNum
+        checkAntiCom(strings[begin+i-1], strings[begin+j-1]) || continue
+        keepEdge(i, j) && push!(validEdges, (i, j))
+    end
+
+    validEdges
 end

@@ -97,21 +97,22 @@ end
 
 
 """
-    exactApply(op::F, lObj::BigFloat, rObj::$BitTInteger
-               ) where {F<:Union{typeof(+), typeof(-), typeof(*)}} -> 
-    BigFloat
+    exactApply(op::Union{typeof(+), typeof(-), typeof(*), Type{Complex}},
+               lObj::Real, rObj::Real) -> Union{Complex, Real}
 
-    exactApply(op::F, lObj::$BitTInteger, rObj::BigFloat
-               ) where {F<:Union{typeof(+), typeof(-), typeof(*)}} -> 
-    BigFloat
+Apply `op` to the two operands in the given order without additional overflow checks.
+For `Complex`, this function use the two operands as the real and imaginary components, 
+respectively.
 
-Apply `op` (one of `Base.:+`, `Base.:-`, and `Base.:*`) without rounding either operand or 
-performing any additional overflow checks. Only the operation itself handles overflow and 
-rounds the result to the current working precision of `BigFloat`.
+When a rational and a floating-point operand promote to `BigFloat`, convert both to
+`BigFloat` before applying `op`, rounding the rational once from its exact value to the
+working precision. For other pairs, use the original operand types unless the integer
+handling described below applies.
 
-Adding integer zero to a `BigFloat` zero or subtracting integer zero from it preserves
-the sign of the `BigFloat` zero. Subtracting a `BigFloat` from integer zero negates the 
-`BigFloat` operand.
+For arithmetic on a `BigFloat` and a `$BitTInteger`, use both operands without rounding
+and round the result to the working precision of `BigFloat`. Adding integer zero to a
+`BigFloat` zero or subtracting integer zero from it preserves the sign of the `BigFloat`
+zero. Subtracting a `BigFloat` from integer zero negates the `BigFloat` operand.
 
 For `*`, multiplying a `BigFloat` by `true` rounds the `BigFloat` operand to the 
 working precision. Multiplying it by `false` returns zero at that precision while 
@@ -125,6 +126,17 @@ julia> setprecision(BigFloat, 8) do
 true
 ```
 """
+function exactApply(op::F, lObj::T, rObj::S
+                    ) where {F<:Union{typeof(+), typeof(-), typeof(*), Type{Complex}}, 
+                             T<:Real, S<:Real}
+    if ((T <: Rational && S <: AbstractFloat) || (S <: Rational && T <: AbstractFloat)) &&
+       promote_type(T, S) === BigFloat
+        op(accurateConvert(BigFloat, lObj), accurateConvert(BigFloat, rObj))
+    else
+        op(lObj, rObj)
+    end
+end
+
 function exactApply(::typeof(+), lObj::BigFloat, rObj::BitTInteger)
     iszero(rObj) ? BigFloat(lObj) : lObj + adaptForBigFloat(rObj)
 end
@@ -149,7 +161,7 @@ exactApply(::typeof(*), lObj::BitTInteger, rObj::BigFloat) = exactApply(*, rObj,
 
 #> Adaptive constructor for `Complex` that allows mixed-type components
 function genComplex(::Val{B}, x::T1, y::T2) where {B, T1<:Real, T2<:Real}
-    (B::Bool) ? Complex(x, y) : Complex{Union{T1, T2}}(x, y)
+    (B::Bool) ? exactApply(Complex, x, y) : Complex{Union{T1, T2}}(x, y)
 end
 
 
@@ -165,7 +177,9 @@ integer value to perform addition, then rounds the resulting sum to the working 
 Adding an integer zero (including `false`) to a `BigFloat` preserves the sign of the 
 floating-point operand if it is zero. The result is returned at the working precision, 
 which may lead to rounding. For a `Real` and a `Complex` input, only the real parts are 
-added. For other types of inputs, this function falls back to calling `+(num1, num2)`.
+added. When promotion converts a rational component to `BigFloat`, the component is
+rounded once from its exact value before addition. For other types of inputs, this
+function falls back to calling `+(num1, num2)`.
 
 # Reproducibility
 Under the assumption that the inputs (e.g., standard numeric types in Julia such as 
@@ -211,7 +225,7 @@ function adaptAdd(num1::T1, num2::T2, canonicalNaN::Bool=true) where {T1<:Real, 
     res = if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
         Base.Checked.checked_add(num1, num2)
     else
-        num1 + num2
+        exactApply(+, num1, num2)
     end
     canonicalNaN ? canonicalizeNaN(res) : res
 end
@@ -253,9 +267,9 @@ floating-point value and the exact integer value to perform multiplication, then
 resulting product to the working precision. Multiplication by `false` returns a signed zero 
 even for `Inf` or `NaN`, following Julia's [strong-zero rule]($CONSTVAR!!strongZeroDocURL).
 
-When multiplying a `BigFloat` and a rational number, the rational operand is rounded
-once from its exact value to the working precision before multiplication. For other
-types of inputs, this function falls back to calling `*(num1, num2)`.
+When promotion converts a rational component to `BigFloat`, the component is rounded
+once from its exact value before the corresponding scalar operation. For other types of
+inputs, this function falls back to calling `*(num1, num2)`.
 
 # Reproducibility
 For identical built-in input types and stored values, reproducibility assumes IEEE 754
@@ -295,13 +309,8 @@ function adaptMul(num1::Complex{T1}, num2::Complex{T2}, canonicalNaN::Bool=true
 
     x = if promote_type(typeof(x12), typeof(y12)) <: BitSInteger
         Base.Checked.checked_sub(x12, y12)
-    #> Separate branches can reduce allocations for `Complex{Real}`
-    elseif x12 isa BigFloat && y12 isa BitTInteger
-        exactApply(-, x12, y12)
-    elseif x12 isa BitTInteger && y12 isa BigFloat
-        exactApply(-, x12, y12)
     else
-        x12 - y12
+        exactApply(-, x12, y12)
     end
     y = adaptAdd(adaptMul(x1, y2, false), adaptMul(y1, x2, false), false)
 
@@ -313,7 +322,7 @@ function adaptMul(num1::T1, num2::T2, canonicalNaN::Bool=true) where {T1<:Real, 
     res = if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
         Base.Checked.checked_mul(num1, num2)
     else
-        num1 * num2
+        exactApply(*, num1, num2)
     end
     canonicalNaN ? canonicalizeNaN(res) : res
 end
@@ -324,12 +333,6 @@ function adaptMul(num1::BigFloat, num2::BitTInteger, canonicalNaN::Bool=true)
 end
 
 adaptMul(num1::BitTInteger, num2::BigFloat, canonicalNaN::Bool=true) = 
-adaptMul(num2, num1, canonicalNaN)
-
-adaptMul(num1::BigFloat, num2::Rational, canonicalNaN::Bool=true) = 
-adaptMul(num1, accurateConvert(BigFloat, num2), canonicalNaN)
-
-adaptMul(num1::Rational, num2::BigFloat, canonicalNaN::Bool=true) = 
 adaptMul(num2, num1, canonicalNaN)
 
 function adaptMul(num1::Real, num2::Complex{T}, canonicalNaN::Bool=true) where {T<:Real}

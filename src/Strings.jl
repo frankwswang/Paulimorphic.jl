@@ -1537,28 +1537,31 @@ end
             ) where {T<:SignedReal} -> 
     PauliSum{T}
 
-Return a filtered shallow copy of `h` with negligible terms removed, retaining only the 
-terms whose coefficient exceeds a threshold. A term with coefficient `c` is kept when
+Return a filtered shallow copy of `h` with negligible terms removed. A term with
+coefficient `c` is kept when
 
-    $(evalMagnitude|>repr)(c) >  tolerance * scalar    # `inclusive == false`
-    $(evalMagnitude|>repr)(c) >= tolerance * scalar    # `inclusive == true`
+    $(evalMagnitude|>repr)(c) >  threshold    # `inclusive == false`
+    $(evalMagnitude|>repr)(c) >= threshold    # `inclusive == true`
 
-where `scalar` is `one(T)` when `relative=false` (default) and 
-`maximum($(evalMagnitude|>repr), h.coeff)` when `relative=true`. Thus, `tolerance` acts 
-as an absolute magnitude floor by default, or as a fraction of the largest magnitude when
-`relative=true`. A zero tolerance always gives a zero threshold. If all components are
-finite but the largest magnitude overflows a fixed-width floating-point type, the
-relative threshold is computed from half the largest magnitude; if its resulting value 
-still overflows, a deep copy of `h` is returned.
+where `threshold` is computed as `tolerance * scalar` and `tolerance` must be non-negative. 
+By default, `scalar` is `one(T)`, so `tolerance` is an absolute magnitude floor. When 
+`relative=true` and `h` contains at least one term, `scalar` is 
+`maximum($(evalMagnitude|>repr), h.coeff)`. A zero tolerance always gives a zero threshold 
+without computing the maximum.
 
-The `inclusive` keyword chooses whether coefficients landing exactly on the threshold are 
-kept (`>=`) or dropped (`>`). For floating-point `T`, the default value of `tolerance` is 
-`8eps(T)`: a small multiple of the machine epsilon, enough to discard the round-off 
-residuals left by operator assembly when the coefficients are well conditioned; otherwise, 
-the default value of `tolerance` is `zero(T)`. By default (`checkForm=true`), `h` is 
-required to be in the canonical form (verified via [`isCanonical`](@ref)), which the 
-returned sum then inherits; when `checkForm=false`, the check is skipped and the returned 
-sum merely keeps the term order of `h`.
+For floating-point `T`, the product of `tolerance` and `scalar` is converted to `T` before 
+comparison. Furthermore, for `T<:$IEEE754Float`, computing the relative threshold with a 
+nonzero tolerance throws an `OverflowError` if all coefficient components are finite but 
+the maximum magnitude evaluates to infinity. For integer and rational `T`, the product is 
+used directly as `threshold`.
+
+For floating-point `T`, the default `tolerance` is `8eps(T)`, a small multiple of the
+machine epsilon intended to discard round-off residuals from operator assembly when the
+coefficients are well conditioned. Otherwise, the default `tolerance` is `zero(T)`.
+
+By default (`checkForm=true`), `h` must be in the canonical form (verified via
+[`isCanonical`](@ref)), which the returned sum then inherits. With `checkForm=false`,
+the check is skipped and the returned sum keeps the term order of `h`.
 
 # String ownership
 The retained terms remain in `h`'s order, and the returned sum's coefficients are held in 
@@ -1573,32 +1576,21 @@ function curtail(h::PauliSum{T}, tolerance::Real=(T<:AbstractFloat ? 8eps(T) : z
     checkPauliOpForm(h, checkForm)
 
     coeffs = h.coeff
-    if relative && !isempty(coeffs) && !iszero(tolerance)
-        scalar = maximum(evalMagnitude, coeffs)
-        if T <: IEEE754Float && isinf(scalar) && all(isfinite, coeffs)
-            #> Halving both sides keeps the largest finite pair within range
-            halfScale = maximum(halfMagnitude, coeffs)
-            threshold = adaptMul(tolerance, halfScale)
-            if threshold <= floatmax(T) / T(2)
-                #> Restore `scalar` to avoid halving subnormal components
-                return filterPauliTerms(evalMagnitude, h, threshold + threshold, inclusive)
-            else
-                return PauliSum(h)
-            end
-        end
-        return filterPauliTerms(evalMagnitude, h, adaptMul(tolerance, scalar), inclusive)
+    #> A zero tolerance needs no maximum and avoids multiplying zero by infinity
+    scalar = if relative && !isempty(coeffs) && !iszero(tolerance)
+        maximum(evalMagnitude, coeffs)
+    else
+        one(T)
+    end
+    if T <: IEEE754Float && isinf(scalar) && all(isfinite, coeffs)
+        throw(OverflowError("The largest coefficient magnitude overflows `$T`."))
     end
 
-    filterPauliTerms(evalMagnitude, h, adaptMul(tolerance, one(T)), inclusive)
-end
-
-halfMagnitude(c::Complex{T}) where {T<:IEEE754Float} =
-evalMagnitude(Complex( real(c) / T(2), imag(c) / T(2) ))
-
-function filterPauliTerms(f::F, h::PauliSum, threshold::Real, inclusive::Bool
-                          ) where {F<:Function}
+    #> Rounding `tolerance` before multiplication can change which terms tie
+    product = adaptMul(tolerance, scalar)
+    threshold = T <: AbstractFloat ? accurateConvert(T, product) : product
     PauliSum(h, false) do term
-        value = f(term.second)
+        value = evalMagnitude(term.second)
         inclusive ? value >= threshold : value > threshold
     end
 end

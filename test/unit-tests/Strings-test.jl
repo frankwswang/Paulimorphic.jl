@@ -946,13 +946,37 @@ end
         z = complex(m, m)
         huge = PauliSum([pauli"X", pauli"Z"], [z, complex(one(T))])
         @test curtail(huge, 0; relative=true) == huge
-        @test curtail(huge, T(0.5); relative=true) == PauliSum([pauli"X"], [z])
-        @test curtail(huge, 1; relative=true, inclusive=true) == huge
+        @test curtail(huge, one(T)) == PauliSum([pauli"X"], [z])
+        @test_throws OverflowError curtail(huge, T(0.5); relative=true)
+        @test_throws OverflowError curtail(huge, 1; relative=true, inclusive=true)
+
+        #> Preserve ordinary comparisons when an input component is already infinite
+        infSum = PauliSum([pauli"X"], [T(Inf)])
+        @test curtail(infSum, T(0.5); relative=true) == PauliSum(T)
+        @test curtail(infSum, T(0.5); relative=true, inclusive=true) == infSum
     end
+
+    #> A tiny nonzero tolerance still requires the maximum magnitude
     m = floatmax(Float16)
     tiny = nextfloat(Float16(0))
     hTiny = PauliSum([pauli"X", pauli"Z"], [complex(m, m), complex(tiny)])
-    @test curtail(hTiny, 1e-14; relative=true) == hTiny
+    @test_throws OverflowError curtail(hTiny, 1e-14; relative=true)
+
+    #> In Float16, rounding 0.1 before multiplying by 3 gives a value below Float16(0.3)
+    h16 = PauliSum([pauli"X", pauli"Z"], Float16[3, 0.3])
+    @test curtail(h16, 0.1; relative=true) == PauliSum([pauli"X"], Float16[3])
+    @test curtail(h16, 0.1; relative=true, inclusive=true) == h16
+
+    #> Both absolute thresholds round to the same coefficient magnitude
+    h32 = PauliSum([pauli"Z"], Float32[1])
+    @test curtail(h32, prevfloat(1.0)) == PauliSum(Float32)
+    @test curtail(h32, nextfloat(1.0); inclusive=true) == h32
+
+    #> Fractional thresholds remain valid for integer coefficients
+    hInt = PauliSum([pauli"X", pauli"Z"], [3, 1])
+    @test curtail(hInt, 1.5) == PauliSum([pauli"X"], [3])
+    @test curtail(hInt, 0.5; relative=true) == PauliSum([pauli"X"], [3])
+
     @test curtail(h) == PauliSum([pauli"XI", pauli"ZZ"], [1.0, -0.5im]) #> Default: `8eps`
     @test curtail(h, 0.5) == PauliSum([pauli"XI"], [1.0])
     @test curtail(h, 0.5; inclusive=true) == PauliSum([pauli"XI", pauli"ZZ"], [1.0, -0.5im])

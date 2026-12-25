@@ -626,8 +626,9 @@ function mul(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
     m, n = length(cL), length(cR)
     tempC = extendType(T, complex( promoteCoreType(h1, h2) ))
 
-    cs = Memory{Complex{T}}(undef, m * n)
-    ss = Memory{PauliStr}(undef, m * n)
+    nProduct = adaptMul(m, n) #> Ensure `nProduct` is representable
+    cs = Memory{Complex{T}}(undef, nProduct)
+    ss = Memory{PauliStr}(undef, nProduct)
     k = 0
     @inbounds for j in 1:n, i in 1:m
         k += 1
@@ -677,7 +678,8 @@ function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     tempC = extendType(T, complex( promoteCoreType(h, coeff) ))
-    tempCoeff = accurateConvert(tempC, coeff)
+    #> Ensure a real `coeff` only scales the real components of `h.coeff`
+    tempCoeff = accurateConvert(coeff isa Real ? real(tempC) : tempC, coeff)
     coeffs = map(h.coeff) do x
         accurateConvert(Complex{T}, adaptMul(accurateConvert(tempC, x), tempCoeff))
     end
@@ -704,9 +706,15 @@ Multiply `h` by a phase `phase`, returning a new `PauliSum` in the canonical for
 (when the same-named argument is set to `true`) is applied to the result. The result does 
 not reference any data in `h`.
 """
-mul(::Type{T}, h::PauliSum{T1}, phase::PhaseFactor, simplification::Bool=true
-    ) where {T<:SignedReal, T1<:SignedReal} = 
-mul(T, h, Complex{T1}(evalPhase(phase)), simplification)
+function mul(::Type{T}, h::PauliSum{T1}, phase::PhaseFactor, simplification::Bool=true
+             ) where {T<:SignedReal, T1<:SignedReal}
+    checkCoreDataTypeForPauliSum(T)
+    tempC = extendType(T, Complex{T1})
+    coeffs = map(h.coeff) do c
+        accurateConvert(Complex{T}, applyPhase(accurateConvert(tempC, c), phase))
+    end
+    PauliSum(h.str, coeffs, simplification)
+end
 
 mul(h::PauliSum{T}, phase::PhaseFactor, simplification::Bool=true) where {T<:SignedReal} = 
 mul(T, h, phase, simplification)

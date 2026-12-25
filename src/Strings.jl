@@ -1816,8 +1816,7 @@ function paste!(dst::PauliStr, dstStart::Integer,
         throw(DomainError(dstStart, "`dstStart` must be in 1:$(nSiteDst)."))
     end
 
-    nSitePasted = length(srcRangeInt)
-    iszero(nSitePasted) && (return dst)
+    isempty(srcRangeInt) && (return dst)
 
     nSiteSrc = src.n
     srcSiteLo = first(srcRangeInt)
@@ -1825,6 +1824,8 @@ function paste!(dst::PauliStr, dstStart::Integer,
         throw(DomainError(srcRange, "A non-empty `srcRange` must be in 1:$nSiteSrc."))
     end
 
+    #> The length fits in `Int` once both endpoints are within the source
+    nSitePasted = length(srcRangeInt)
     dst === src && (src = PauliStr(src)) #> Ensure buffer ownership invariant
 
     shiftedStart = dstStartInt - (lowToHigh ? 0 : nSitePasted)

@@ -1126,6 +1126,46 @@ function absorbPhases!(strs::AbstractVector{PauliStr},
 end
 
 
+function applyPhase(coeff::Complex{T}, phase::PhaseFactor) where {T<:IEEE754Float}
+    phase == posRea && (return coeff)
+    x, y = reim(coeff)
+
+    #> For finite inputs, preserve the signs of zero from complex multiplication
+    zx, zy = copysign(zero(T), x), copysign(zero(T), y)
+    product, rotated = if phase == posImg
+        Complex(zx - y, x + zy), Complex(-y, x)
+    elseif phase == negRea
+        Complex(-x - zy, zx - y), -coeff
+    else
+        Complex(zx + y, zy - x), Complex(y, -x)
+    end
+
+    #> A nonfinite component contributes only to its rotated position
+    canonicalizeNaN(ifelse(isfinite(coeff), product, rotated))
+end
+
+function applyPhase(coeff::Complex{T}, phase::PhaseFactor) where {T<:SignedReal}
+    phase == posRea && (return coeff)
+
+    #> Rotate the components without rounding or multiplying an infinity by zero
+    x, y = reim(coeff)
+    rotated = if phase == posImg
+        Complex(adaptNeg(y), x)
+    elseif phase == negRea
+        adaptNeg(coeff)
+    else
+        Complex(y, adaptNeg(x))
+    end
+    if T === BigFloat && isone(coeff)
+        #> A unit coefficient takes the positive zero of the phase
+        a, b = reim(rotated)
+        rotated = Complex(condNeg( a, iszero(a) && signbit(a) ),
+                          condNeg( b, iszero(b) && signbit(b) ))
+    end
+    canonicalizeNaN(rotated)
+end
+
+
 function transferPhase!(str::PauliStr, coeff::C) where {C<:Complex{<:SignedReal}}
     phase = str.phase
 

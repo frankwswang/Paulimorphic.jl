@@ -739,14 +739,26 @@ end
 """
     scale!(h::PauliSum{T}, p::PhaseFactor) where {T<:SignedReal} -> PauliSum{T}
 
-Multiply `h` in place by a phase `p`, returning the mutated `h`. `p` is first converted to 
-`Complex{T}(`[`evalPhase(p)`](@ref `evalPhase(::PhaseFactor)`)`)`, then absorbed into 
-`h.coeff` (following the overflow checking policy of `PauliSum`). This is to match the 
-canonical form of `PauliSum` in which its phases are carried by coefficients rather than 
-the stored `PauliStr`.
+Multiply `h` in place by a phase `p` and return the mutated `h`. The phase is absorbed
+into the coefficients of `h`, preserving the stored precision of each `BigFloat` component.
+For exact coefficient types, overflow is checked before any coefficient is changed.
 """
-scale!(h::PauliSum{T}, p::PhaseFactor) where {T<:SignedReal} = 
-UInt8(p) > 0 ? scale!(h, Complex{T}( evalPhase(p) )) : h
+function scale!(h::PauliSum{T}, p::PhaseFactor) where {T<:SignedReal}
+    p == posRea && (return h)
+
+    #> A fixed phase in each closure lets the compiler vectorize the coefficient loop
+    rotate = if p == posImg
+        x -> applyPhase(x, posImg)
+    elseif p == negRea
+        x -> applyPhase(x, negRea)
+    else
+        x -> applyPhase(x, negImg)
+    end
+
+    T <: AbstractFloat || foreach(rotate, h.coeff) #> Overflow checking
+    map!(rotate, h.coeff)
+    h
+end
 
 """
     scale!(h::PauliSum, c::Union{T, Complex{T}}) where {T<:SignedReal} -> PauliSum

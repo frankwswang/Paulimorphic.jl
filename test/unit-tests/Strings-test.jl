@@ -658,6 +658,44 @@ end
 end
 
 @testset "absorbPhases!" begin
+    #> Two slots can refer to the same mutable Pauli string
+    s = pauli"iX"
+    c = Complex{Int}[2, 3]
+    absorbPhases!([s, s], c)
+    @test s == pauli"X" && c == [2im, 3im]
+
+    s = pauli"-X"
+    c8 = Complex{Int8}[2, -128]
+    @test_throws OverflowError absorbPhases!([s, s], c8)
+    @test s == pauli"-X" && c8 == [2, -128]
+
+    #> Immediate reset consumes a shared phase once, so the second value stays intact
+    @test absorbPhases!([s, s], c8, false) === nothing
+    @test s == pauli"X" && c8 == [-2, -128]
+
+    #> Equal but distinct strings carry independent phases
+    for deferPhaseReset in (true, false)
+        strs = [pauli"-X", pauli"-X"]
+        c8 = Complex{Int8}[2, -128]
+        @test_throws OverflowError absorbPhases!(strs, c8, deferPhaseReset)
+        @test strs[begin+1] == pauli"-X" && c8[begin+1] == -128
+        if deferPhaseReset
+            @test strs[begin] == pauli"-X" && c8[begin] == 2
+        else
+            @test strs[begin] == pauli"X" && c8[begin] == -2
+        end
+    end
+
+    #> Deferred reset also handles a shared phase after a leading identity phase
+    s = pauli"iX"
+    cF = ComplexF32[1, 2, 3]
+    absorbPhases!([pauli"Z", s, s], cF)
+    @test s == pauli"X" && cF == [1, 2im, 3im]
+
+    #> A phase rotates the components without multiplying an infinity by zero
+    @test only(PauliSum([pauli"iX"], [complex(Inf, 3.0)]).coeff) == complex(-3, Inf)
+    @test only(PauliSum([pauli"-X"], [1//0]).coeff) == -1//0
+
     #> A unit coefficient (`isone` also holds for `1 - 0im`) takes the converted phase 
     #> value, which equals the product bit for bit: its zero part is `+0.0` either way
     for C in (ComplexF16, ComplexF32, ComplexF64, Complex{BigFloat}, Complex{Int8}, 
@@ -903,6 +941,18 @@ end
 
 @testset "curtail" begin
     h = PauliSum([pauli"XI", pauli"IZ", pauli"ZZ"], [1.0, 1e-16, -0.5im])
+    for T in (Float16, Float32, Float64)
+        m = floatmax(T)
+        z = complex(m, m)
+        huge = PauliSum([pauli"X", pauli"Z"], [z, complex(one(T))])
+        @test curtail(huge, 0; relative=true) == huge
+        @test curtail(huge, T(0.5); relative=true) == PauliSum([pauli"X"], [z])
+        @test curtail(huge, 1; relative=true, inclusive=true) == huge
+    end
+    m = floatmax(Float16)
+    tiny = nextfloat(Float16(0))
+    hTiny = PauliSum([pauli"X", pauli"Z"], [complex(m, m), complex(tiny)])
+    @test curtail(hTiny, 1e-14; relative=true) == hTiny
     @test curtail(h) == PauliSum([pauli"XI", pauli"ZZ"], [1.0, -0.5im]) #> Default: `8eps`
     @test curtail(h, 0.5) == PauliSum([pauli"XI"], [1.0])
     @test curtail(h, 0.5; inclusive=true) == PauliSum([pauli"XI", pauli"ZZ"], [1.0, -0.5im])
@@ -999,6 +1049,7 @@ end
     @test_throws DomainError paste!(pauli"ZZ", 3, pauli"X")
     @test_throws DomainError paste!(PauliStr(), 1, pauli"X")
     @test_throws DomainError paste!(pauli"ZZ", 1, pauli"X", 1:2)
+    @test_throws DomainError paste!(pauli"ZZ", 1, pauli"X", typemin(Int):typemax(Int))
     @test_throws DomainError paste!(pauli"ZZ", 1, pauli"X", 0:1)
 
     #> Strings of several words: the pasted window can start and end inside a word, cover 

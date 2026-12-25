@@ -243,6 +243,37 @@ using Paulimorphic: exactApply
         end
     end
 
+    @testset "Promotion of rational components to BigFloat" begin
+        setprecision(BigFloat, 8) do
+            for q in (258//257, big(258)//257)
+                @test iszero(adaptAdd(BigFloat(-1), q))
+                @test iszero(adaptAdd(q, BigFloat(-1)))
+                @test adaptAdd(BigFloat(-1), complex(q, q)) == complex(0, 1)
+                a = Complex{Real}(BigFloat(1), q)
+                b = Complex{Real}(1, 1)
+                @test adaptMul(a, b) == complex(0, 2)
+                @test adaptMul(Complex{Real}(q, BigFloat(1)), b) == complex(0, 2)
+            end
+            @test adaptMul(1.0, big(258)//257) == 1
+            @test iszero(adaptAdd(big(258)//257, -1.0))
+
+            #> The order of the operands matters for subtraction and complex construction
+            q = 258//257
+            @test exactApply(-, q, BigFloat(2)) == -1
+            @test exactApply(-, BigFloat(2), q) == 1
+            @test exactApply(Complex, q, BigFloat(2)) == complex(1, 2)
+            @test exactApply(Complex, BigFloat(2), q) == complex(2, 1)
+
+            #> An unmodified component of a heterogeneous input keeps its original type
+            z = adaptAdd(BigFloat(-1), Complex{Real}(q, q))
+            @test iszero(real(z)) && imag(z) === q
+
+            #> Mixed floating-point arithmetic uses the unrounded Float64 operand
+            @test adaptAdd(BigFloat(-256), 257.0) == 1
+            @test adaptMul(257.0, BigFloat(3)) == 772
+        end
+    end
+
     @testset "Checked negation of stored complex components" begin
         for T in (Real, Signed, Union{Int8, BigInt})
             z = Complex{T}(Int8(1), typemin(Int8))

@@ -241,6 +241,11 @@ end
         @test m[1, 1] == m[2, 1] == 1025
         @test precision(real(m[1, 1])) == 64
         c = complex(x, BigFloat(513; precision=32))
+        y = PauliSum([pauli"Y"], [c])
+        mY = toMatrix(y)
+        @test mY[2, 1] == complex(-513, 1025) && mY[1, 2] == complex(513, -1025)
+        @test precision.(reim(mY[2, 1])) == (32, 64)
+        @test toMatrix!(zeros(Complex{BigFloat}, 2, 2), y) == mY
         m = toMatrix(PauliSum([pauli"Z"], [c]))
         @test m[1, 1] == c && m[2, 2] == complex(-1025, -513)
         @test precision.(reim(m[2, 2])) == (64, 32)

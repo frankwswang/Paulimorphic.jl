@@ -757,6 +757,23 @@ end
     @test scale!(h, 1im) === h && h == PauliSum([pauli"X", pauli"Z"], [4im, -6im])
     @test scale!(h, negImg) === h && h == PauliSum([pauli"X", pauli"Z"], [4, -6])
     @test scale!(h, posRea) === h && h == PauliSum([pauli"X", pauli"Z"], [4, -6])
+    setprecision(BigFloat, 8) do
+        x = BigFloat(1025; precision=64)
+        hBig = PauliSum([pauli"X"], [x])
+        @test only((hBig * posImg).coeff) == 1025im
+        @test only(scale!(hBig, negRea).coeff) == -1025
+        @test only(scale!(PauliSum([pauli"X"], [1.0]), big(258)//257).coeff) == 1
+    end
+    for T in (Float16, Float32, Float64)
+        hReal = PauliSum([pauli"X"], [Complex{T}(2, 0)])
+        @test isequal(only(scale!(hReal, posImg).coeff), Complex{T}(0, 2))
+        @test isequal(only(scale!(hReal, negRea).coeff), Complex{T}(-0.0, -2))
+        hNonfinite = PauliSum([pauli"X"], [Complex{T}(Inf, 3)])
+        @test only(scale!(hNonfinite, negImg).coeff) == Complex{T}(3, -Inf)
+    end
+    hInf = PauliSum([pauli"X"], [complex(Inf, 3.0)])
+    @test only((hInf * 2).coeff) == complex(Inf, 6.0)
+    @test only(scale!(hInf, 2).coeff) == complex(Inf, 6.0)
     #> Each product is converted back to the coefficient type of `h`
     hF = PauliSum([pauli"X"], Float32[1.5])
     @test scale!(hF, 2.0) isa PauliSum{Float32} && hF.coeff == [3f0]
@@ -775,7 +792,9 @@ end
     @test_throws InexactError scale!(h8, 2)
     @test h8.coeff == Int8[1, 100]
     @test h8 == PauliSum([pauli"X", pauli"Z"], Int8[100, 1])
-    @test_throws OverflowError scale!(PauliSum([pauli"X"], [typemin(Int8)]), negRea)
+    hMin = PauliSum([pauli"X", pauli"Z"], Int8[typemin(Int8), 1])
+    @test_throws OverflowError scale!(hMin, negRea)
+    @test hMin.coeff == [1, typemin(Int8)]
 end
 
 #> `checkCommute` and `checkAntiCom`
@@ -1298,6 +1317,17 @@ end
     @test Float64(pow53 + 1) === 2.0^53
     @test !checkAdjoint(hOdd, PauliSum([pauli"X"], [2.0^53]))
     @test !checkAdjoint(PauliSum([pauli"X"], [2.0^53]), hOdd)
+
+    #> Moving a phase between a string and its coefficient must preserve the value
+    setprecision(BigFloat, 8) do
+        x = BigFloat(1025; precision=64)
+        y = BigFloat(-1025; precision=64)
+        raw = PauliSum([pauli"X"], [x])
+        indexTerm(raw, 1, false).first.phase = negRea
+        @test !checkAdjoint(raw, PauliSum([pauli"X"], [BigFloat(-1024)]))
+        @test checkAdjoint(raw, PauliSum([pauli"X"], [y]))
+        @test only(PauliSum(raw).coeff) == y
+    end
 
     #> Infinite coefficients are compared by value as well: no product is evaluated, so no 
     #> argument mirrors `onlyFinite` of `checkCommute`

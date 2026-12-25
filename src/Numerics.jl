@@ -578,7 +578,7 @@ checkNeg(num1::Complex, num2::Real) = checkNeg(num2, num1)
     checkConj(num1::Union{Complex, Real}, num2::Union{Complex, Real}) -> Bool
 
 Return `true` if the real parts of `num1` and `num2` are equal and the imaginary parts are 
-opposites (i.e., mathematically additive inverse). Components are compared at their stored 
+opposites (i.e., additive inverses). Components are compared at their stored
 precisions without a tolerance. Signed zeros are treated as equal, and a NaN component 
 always leads to `false`.
 
@@ -662,9 +662,8 @@ neumaierAdd(total::C, val::C, residue::C=zero(C)) where {C<:RealOrComplex} =
 
 
 #> Conclude a Neumaier summation by combining the accumulated residue with the naive sum. 
-#> The combination is skipped for a residue that is zero (keeping a signed zero intact) and 
-#> for a residue that is not finite. As a result, the result of a Neumaier summation is 
-#> consistent with the `Base.:+` for non-finite, non-NaN results. For instance: 
+#> A zero residue leaves a signed zero intact. A nonfinite residue is discarded so an
+#> overflow of the naive sum retains its sign. For instance,
 #> `neumaierSum([1e308, 1e308]) == 1e308 + 1e308 == Inf`. Finally, if the result is NaN, it 
 #> is canonicalized.
 function finishNeumaierSum(naiveSum::T, sumResidue::T) where {T<:AbstractFloat}

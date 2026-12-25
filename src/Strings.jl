@@ -1094,32 +1094,55 @@ end
 
 
 """
-    absorbPhases!(strs::AbstractVector{PauliStr}, 
-                  storage::AbstractVector{C}) where {C<:Complex{<:SignedReal}} -> Nothing
+    absorbPhases!(strs::AbstractVector{PauliStr}, storage::AbstractVector{C},
+                  deferPhaseReset::Bool=true) where {C<:Complex{<:SignedReal}} -> Nothing
 
-Absorb the phase of each Pauli string in `strs` into a parallel vectorized `storage`, in 
-place. Specifically, for every index `i` at which `evalPhase(strs[i]) != one(C)`, multiply 
-`storage[i]` by `Complex(`[`evalPhase(strs[i])`](@ref `evalPhase`)`)` (overflow is checked 
-for `C` that are exact numeric types) and then reset `strs[i].phase` to `PhaseFactor(0)`. 
-Both `strs` and `storage` are mutated and must share the same length.
+Absorb each phase in `strs` into the corresponding coefficient in `storage` and reset the 
+phase to `PhaseFactor(0)`. `storage` must have the same length as `strs`, and the entries 
+of `storage` must be independently writable. Each `BigFloat` component retains its stored 
+precision.
 
-!!! info
-    If the update for the `i`-th element of `storage` fails and throws an error, that 
-    element remains unchanged and the `i`-th `PauliStr` in `strs` is also left untouched 
-    (though the successful updates before it have mutated the corresponding elements in 
-    `strs` and `storage`), so `strs` and `storage` can still represent the same operator.
+When `deferPhaseReset=true` (by default), phases are reset after all coefficients have been 
+updated. If several entries in `strs` refer to the same `PauliStr`, each coefficient 
+absorbs the original phase of the corresponding `PauliStr` entry. If an exact coefficient 
+overflows, neither vector input is mutated. When `deferPhaseReset=false`, each phase is 
+reset immediately after the corresponding coefficient is updated. Only the first occurrence 
+of a shared `PauliStr` supplies its original phase. If an exact coefficient overflows, 
+only earlier updates are retained and the rest entires of both inputs are left untouched.
 """
-function absorbPhases!(strs::AbstractVector{PauliStr}, 
-                       storage::AbstractVector{C}) where {C<:Complex{<:SignedReal}}
-    nTerm = length(strs)
-    if nTerm != length(storage)
+function absorbPhases!(strs::AbstractVector{PauliStr}, storage::AbstractVector{C},
+                       deferPhaseReset::Bool=true) where {C<:Complex{<:SignedReal}}
+    if length(strs) != length(storage)
         throw(ArgumentError("`strs` and `storage` should have the same length."))
     end
 
-    @inbounds for (i, str) in enumerate(strs)
-        valOld = storage[begin+i-1]
-        valNew = transferPhase!(str, valOld).second
-        valNew === valOld || (storage[begin+i-1] = valNew) #> `-0.0 !== 0.0` is included
+    if deferPhaseReset
+        #> Check for nontrivial phases and validate exact coefficients in the same pass.
+        #> Otherwise, overflow could leave a phase on both the string and its coefficient.
+        needsUpdate = false
+        for (i, str) in enumerate(strs)
+            phase = str.phase
+            phase == posRea && continue
+            needsUpdate = true
+            if !(C <: FloatOrComplex)
+                applyPhase(storage[begin+i-1], phase) #> Overflow checking
+            end
+        end
+        needsUpdate || (return nothing)
+    end
+
+    for (i, str) in enumerate(strs)
+        phase = str.phase
+        phase == posRea && continue
+        storage[begin+i-1] = applyPhase(storage[begin+i-1], phase)
+        deferPhaseReset || (str.phase = posRea) #> Immediately reset phase
+    end
+
+    #> Only reset the phase after all coefficients have been updated
+    if deferPhaseReset
+        for str in strs
+            str.phase == posRea || (str.phase = posRea)
+        end
     end
 
     nothing

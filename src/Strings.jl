@@ -1543,17 +1543,18 @@ coefficient `c` is kept when
     $(evalMagnitude|>repr)(c) >  threshold    # `inclusive == false`
     $(evalMagnitude|>repr)(c) >= threshold    # `inclusive == true`
 
-where `threshold` is computed as `tolerance * scalar` and `tolerance` must be non-negative. 
-By default, `scalar` is `one(T)`, so `tolerance` is an absolute magnitude floor. When 
-`relative=true` and `h` contains at least one term, `scalar` is 
-`maximum($(evalMagnitude|>repr), h.coeff)`. A zero tolerance always gives a zero threshold 
-without computing the maximum.
+By default (`relative=false`), `threshold` is `tolerance` itself 
+(`tolerance` must be non-negative. ), with its original type and value. 
 
-For floating-point `T`, the product of `tolerance` and `scalar` is converted to `T` before 
-comparison. Furthermore, for `T<:$IEEE754Float`, computing the relative threshold with a 
-nonzero tolerance throws an `OverflowError` if all coefficient components are finite but 
-the maximum magnitude evaluates to infinity. For integer and rational `T`, the product is 
-used directly as `threshold`.
+When `relative=true` and `h` is nonempty, `scalar=maximum($(evalMagnitude|>repr), h.coeff)` 
+is multiplied with `tolerance` and their product is `tolerance`. Additionally, when 
+`isone(scalar)`, `threshold` falls back to `tolerance`; when `isone(tolerance)`, 
+`threshold` falls back to `scalar`.
+
+A zero tolerance always gives a zero threshold without computing the maximum.
+For `T<:$IEEE754Float`, computing the relative threshold with a nonzero tolerance
+throws an `OverflowError` if all coefficient components are finite but the maximum
+magnitude evaluates to infinity.
 
 For floating-point `T`, the default `tolerance` is `8eps(T)`, a small multiple of the
 machine epsilon intended to discard round-off residuals from operator assembly when the
@@ -1586,9 +1587,15 @@ function curtail(h::PauliSum{T}, tolerance::Real=(T<:AbstractFloat ? 8eps(T) : z
         throw(OverflowError("The largest coefficient magnitude overflows `$T`."))
     end
 
-    #> Rounding `tolerance` before multiplication can change which terms tie
-    product = adaptMul(tolerance, scalar)
-    threshold = T <: AbstractFloat ? accurateConvert(T, product) : product
+    #> Directly multiplying by one can round the tolerance and change which terms tie
+    threshold = if isone(scalar)
+        tolerance
+    elseif isone(tolerance)
+        scalar
+    else
+        adaptMul(tolerance, scalar)
+    end
+
     PauliSum(h, false) do term
         value = evalMagnitude(term.second)
         inclusive ? value >= threshold : value > threshold

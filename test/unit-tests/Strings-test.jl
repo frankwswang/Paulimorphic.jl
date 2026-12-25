@@ -962,20 +962,64 @@ end
     hTiny = PauliSum([pauli"X", pauli"Z"], [complex(m, m), complex(tiny)])
     @test_throws OverflowError curtail(hTiny, 1e-14; relative=true)
 
-    #> In Float16, rounding 0.1 before multiplying by 3 gives a value below Float16(0.3)
+    #> The Float64 product 0.1 * 3 is slightly smaller than Float16(0.3)
     h16 = PauliSum([pauli"X", pauli"Z"], Float16[3, 0.3])
-    @test curtail(h16, 0.1; relative=true) == PauliSum([pauli"X"], Float16[3])
+    @test curtail(h16, 0.1; relative=true) == h16
     @test curtail(h16, 0.1; relative=true, inclusive=true) == h16
 
-    #> Both absolute thresholds round to the same coefficient magnitude
+    #> The two Float64 thresholds straddle 1 even though both round to 1 in Float32
     h32 = PauliSum([pauli"Z"], Float32[1])
-    @test curtail(h32, prevfloat(1.0)) == PauliSum(Float32)
-    @test curtail(h32, nextfloat(1.0); inclusive=true) == h32
+    @test curtail(h32, prevfloat(1.0)) == h32
+    @test curtail(h32, nextfloat(1.0); inclusive=true) == PauliSum(Float32)
+
+    #> Multiplication by one in Float32 would round the integer threshold down to 2^24
+    hLarge = PauliSum([pauli"X"], Float32[2^24])
+    @test curtail(hLarge, 2^24 + 1; inclusive=true) == PauliSum(Float32)
+
+    #> The stored Float64 value of 0.1 is strictly greater than 1//10
+    hDecimal = PauliSum([pauli"X"], [0.1])
+    @test curtail(hDecimal, 1//10) == hDecimal
+
+    #> Multiplication by one at the working precision would round 257 down to 256
+    setprecision(BigFloat, 8) do
+        hBig = PauliSum([pauli"X"], [BigFloat(256)])
+        tolerance = BigFloat(257; precision=64)
+        @test curtail(hBig, tolerance; inclusive=true) == PauliSum(BigFloat)
+    end
+
+    @testset "Unit maximum magnitude" begin
+        #> Multiplying 1//10 by 1.0 would create a tie with the smaller magnitude
+        hUnit = PauliSum([pauli"X", pauli"Z"], [1.0, 0.1])
+        #> This rational exceeds 1 but rounds to 1 in Float32
+        aboveOne = (2^24 + 1) // 2^24
+        for inc in (false, true)
+            absolute = curtail(hUnit, 1//10; relative=false, inclusive=inc)
+            relative = curtail(hUnit, 1//10; relative=true, inclusive=inc)
+            @test absolute == relative == hUnit
+
+            absolute = curtail(h32, aboveOne; relative=false, inclusive=inc)
+            relative = curtail(h32, aboveOne; relative=true, inclusive=inc)
+            @test absolute == relative == PauliSum(Float32)
+        end
+
+        #> At eight bits of working precision, multiplying 257//256 by one gives 1
+        setprecision(BigFloat, 8) do
+            hOne = PauliSum([pauli"X"], [one(BigFloat)])
+            tol = BigFloat(257//256; precision=64)
+            absolute = curtail(hOne, tol; relative=false, inclusive=true)
+            relative = curtail(hOne, tol; relative=true, inclusive=true)
+            @test absolute == relative == PauliSum(BigFloat)
+        end
+    end
 
     #> Fractional thresholds remain valid for integer coefficients
     hInt = PauliSum([pauli"X", pauli"Z"], [3, 1])
     @test curtail(hInt, 1.5) == PauliSum([pauli"X"], [3])
     @test curtail(hInt, 0.5; relative=true) == PauliSum([pauli"X"], [3])
+
+    #> The exact rational threshold exceeds 1 even though it rounds to 1 in Float64
+    n = Int64(2)^53
+    @test curtail(hInt, (n+1)//n; inclusive=true) == PauliSum([pauli"X"], [3])
 
     @test curtail(h) == PauliSum([pauli"XI", pauli"ZZ"], [1.0, -0.5im]) #> Default: `8eps`
     @test curtail(h, 0.5) == PauliSum([pauli"XI"], [1.0])

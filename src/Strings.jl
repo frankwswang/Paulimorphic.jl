@@ -1540,20 +1540,25 @@ end
 Return a filtered shallow copy of `h` with negligible terms removed, retaining only the 
 terms whose coefficient exceeds a threshold. A term with coefficient `c` is kept when
 
-    $(evalMagnitude|>repr)(c) >  tolerance * scale    # `inclusive == false`
-    $(evalMagnitude|>repr)(c) >= tolerance * scale    # `inclusive == true`
+    $(evalMagnitude|>repr)(c) >  tolerance * scalar    # `inclusive == false`
+    $(evalMagnitude|>repr)(c) >= tolerance * scalar    # `inclusive == true`
 
-where `scale` is `one(T)` when `relative=false` (default) and 
+where `scalar` is `one(T)` when `relative=false` (default) and 
 `maximum($(evalMagnitude|>repr), h.coeff)` when `relative=true`. Thus, `tolerance` acts 
-as an absolute magnitude floor by default, or as a fraction of the largest coefficient when 
-`relative` is set. The `inclusive` keyword chooses whether coefficients landing exactly on 
-the threshold are kept (`>=`) or dropped (`>`). For floating-point `T`, the default value 
-of `tolerance` is `8eps(T)`: a small multiple of the machine epsilon, enough to discard the 
-round-off residuals left by operator assembly when the coefficients are well conditioned; 
-otherwise, the default value of `tolerance` is `zero(T)`. By default (`checkForm=true`), 
-`h` is required to be in the canonical form (verified via [`isCanonical`](@ref)), which 
-the returned sum then inherits; when `checkForm=false`, the check is skipped and the 
-returned sum merely keeps the term order of `h`.
+as an absolute magnitude floor by default, or as a fraction of the largest magnitude when
+`relative=true`. A zero tolerance always gives a zero threshold. If all components are
+finite but the largest magnitude overflows a fixed-width floating-point type, the
+relative threshold is computed from half the largest magnitude; if its resulting value 
+still overflows, a deep copy of `h` is returned.
+
+The `inclusive` keyword chooses whether coefficients landing exactly on the threshold are 
+kept (`>=`) or dropped (`>`). For floating-point `T`, the default value of `tolerance` is 
+`8eps(T)`: a small multiple of the machine epsilon, enough to discard the round-off 
+residuals left by operator assembly when the coefficients are well conditioned; otherwise, 
+the default value of `tolerance` is `zero(T)`. By default (`checkForm=true`), `h` is 
+required to be in the canonical form (verified via [`isCanonical`](@ref)), which the 
+returned sum then inherits; when `checkForm=false`, the check is skipped and the returned 
+sum merely keeps the term order of `h`.
 
 # String ownership
 The retained terms remain in `h`'s order, and the returned sum's coefficients are held in 
@@ -1568,16 +1573,34 @@ function curtail(h::PauliSum{T}, tolerance::Real=(T<:AbstractFloat ? 8eps(T) : z
     checkPauliOpForm(h, checkForm)
 
     coeffs = h.coeff
-    scale = relative ? (isempty(coeffs) ? one(T) : maximum(evalMagnitude, coeffs)) : one(T)
-    threshold = tolerance * scale
-
-    cap = if inclusive
-        (term::PauliTerm{T}) -> evalMagnitude(term.second) >= threshold
-    else
-        (term::PauliTerm{T}) -> evalMagnitude(term.second) >  threshold
+    if relative && !isempty(coeffs) && !iszero(tolerance)
+        scalar = maximum(evalMagnitude, coeffs)
+        if T <: IEEE754Float && isinf(scalar) && all(isfinite, coeffs)
+            #> Halving both sides keeps the largest finite pair within range
+            halfScale = maximum(halfMagnitude, coeffs)
+            threshold = adaptMul(tolerance, halfScale)
+            if threshold <= floatmax(T) / T(2)
+                #> Restore `scalar` to avoid halving subnormal components
+                return filterPauliTerms(evalMagnitude, h, threshold + threshold, inclusive)
+            else
+                return PauliSum(h)
+            end
+        end
+        return filterPauliTerms(evalMagnitude, h, adaptMul(tolerance, scalar), inclusive)
     end
 
-    PauliSum(cap, h, false) #> The form of `h` has been checked above
+    filterPauliTerms(evalMagnitude, h, adaptMul(tolerance, one(T)), inclusive)
+end
+
+halfMagnitude(c::Complex{T}) where {T<:IEEE754Float} =
+evalMagnitude(Complex( real(c) / T(2), imag(c) / T(2) ))
+
+function filterPauliTerms(f::F, h::PauliSum, threshold::Real, inclusive::Bool
+                          ) where {F<:Function}
+    PauliSum(h, false) do term
+        value = f(term.second)
+        inclusive ? value >= threshold : value > threshold
+    end
 end
 
 

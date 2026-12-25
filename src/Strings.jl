@@ -718,7 +718,7 @@ struct PauliSum{T<:SignedReal} <: DiscreteOperator
             dumpTo!(cBuffer, coeffs)
 
             #> Canonical order of the terms, which also fixes the accumulation order
-            absorbPhases!(sBuffer, cBuffer)
+            absorbPhases!(sBuffer, cBuffer, false)
             #>> Only sort terms if they are not already sorted
             checkPauliTermOrder(sBuffer, cBuffer) || sortStrings!(sBuffer, cBuffer, true)
 
@@ -1193,9 +1193,8 @@ function transferPhase!(str::PauliStr, coeff::C) where {C<:Complex{<:SignedReal}
     phase = str.phase
 
     if phase != posRea
-        phaseVal = convert(C, evalPhase(phase))
-        coeff = isone(coeff) ? phaseVal : adaptMul(coeff, phaseVal)
-        str.phase = posRea #> Reset only after the (overflow-checked) multiplication
+        coeff = applyPhase(coeff, phase)
+        str.phase = posRea #> Reset only after successful phase absorption
     end
 
     str => coeff
@@ -1396,8 +1395,8 @@ end
 Rewrite `h` into the [canonical form](@ref `PauliSum`) in place and return it: absorb 
 every string's phase into its coefficient (stored in `h.coeff`), then sort the Pauli 
 terms into strictly ascending order of their strings (based on 
-[`$(sortStrings!|>repr)`](@ref)). Phase absorption follows the overflow checking policy 
-of `PauliSum` (see [`$(absorbPhases!|>repr)`](@ref)).
+[`$(sortStrings!|>repr)`](@ref)). Phases are reset after each successful update (see
+[`$(absorbPhases!|>repr)`](@ref) with `deferPhaseReset=false`).
 
 This function preserves the term count. In other words, it does **not** merge terms with 
 equal strings, drop terms with zero coefficients, or rebuild the strings to a common site 
@@ -1424,7 +1423,7 @@ function canonicalize!(h::PauliSum)
                             "`PauliSum(h, false)` instead."))
     end
 
-    absorbPhases!(strs, coeffs)
+    absorbPhases!(strs, coeffs, false)
     sortStrings!(strs, coeffs, false) #> The strings alone form a total order
 
     h

@@ -152,9 +152,41 @@ end
 exactApply(::typeof(*), lObj::BitTInteger, rObj::BigFloat) = exactApply(*, rObj, lObj)
 
 
-#> Adaptive constructor for `Complex` that allows mixed-type components
+"""
+    genComplex(::Val{B}, x::T1, y::T2) where {B, T1<:Real, T2<:Real} -> Complex
+
+Construct a `Complex{T}` with real component `x` and imaginary component `y`; the component 
+type `T` (and its precession level) is configured by `B::Bool`.
+
+With `B=true`, this function uses the component type given by `promote_type(T1, T2)`. When 
+this type is `BigFloat`, each existing `BigFloat` component retains its stored precision 
+and each integer or rational component is rounded once from its exact value to the working
+precision.
+
+With `Val(false)`, this function returns `Complex{Union{T1, T2}}(x, y)` to preserve both 
+component types.
+
+# Examples
+```jldoctest
+julia> setprecision(BigFloat, 8) do
+           x = BigFloat(2)
+           q = 258//257
+           z = $(genComplex|>repr)(Val(true), x, q)
+           w = $(genComplex|>repr)(Val(false), x, q)
+           (imag(z) == 1, imag(w) === q)
+       end
+(true, true)
+```
+"""
 function genComplex(::Val{B}, x::T1, y::T2) where {B, T1<:Real, T2<:Real}
-    (B::Bool) ? exactApply(Complex, x, y) : Complex{Union{T1, T2}}(x, y)
+    if !(B::Bool)
+        Complex{Union{T1, T2}}(x, y)
+    elseif promote_type(T1, T2) === BigFloat
+        #> Rounding the numerator and denominator separately can change the quotient
+        Complex(accurateConvert(BigFloat, x), accurateConvert(BigFloat, y))
+    else
+        Complex(x, y)
+    end
 end
 
 

@@ -468,6 +468,28 @@ using Paulimorphic: exactApply
             minus_x = -x
             q = (big(1)<<100)//big(1)
             try
+                M.set_emax!(8)
+                setprecision(BigFloat, 8) do
+                    for mode in (RoundNearest, RoundUp, RoundDown, RoundToZero,
+                                 RoundFromZero)
+                        setrounding(BigFloat, mode) do
+                            #> 128 * 2 can saturate at 255, but 128 != 255/2.
+                            checkPair(BigFloat(128), 255//2, false, false)
+                            checkPair(BigFloat(-128), -255//2, false, false)
+                            checkPair(BigFloat(127.5), 255//2, true, false)
+
+                            #> Only the intermediate integer would exceed the range.
+                            for T in (Int32, Int64, Int128, UInt128)
+                                a = T(257)
+                                b = BigFloat(255)
+                                @test adaptAdd(-b, a) == 2
+                                @test exactApply(-, a, b) == 2
+                                @test exactApply(-, b, a) == -2
+                                @test adaptMul(BigFloat(0.5), T(258)) == 129
+                            end
+                        end
+                    end
+                end
                 for e in (101, 100, 11, 10)
                     M.set_emax!(e)
                     @test isinf(ldexp(x,1)) == (e == 10)

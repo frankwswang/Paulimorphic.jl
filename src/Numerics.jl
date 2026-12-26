@@ -87,12 +87,10 @@ canonicalizeNaN(num::Float64) = ifelse(isnan(num), NaN64::Float64, num)
 
 
 """
-    exactApply(op::Union{typeof(+), typeof(-), typeof(*), Type{Complex}},
-               lObj::Real, rObj::Real) -> Union{Complex, Real}
+    accurateApply(op::Union{typeof(+), typeof(-), typeof(*)},
+                  lObj::Real, rObj::Real) -> Real
 
-Apply `op` to the two operands in the given order without additional overflow checks.
-For `Complex`, this function uses the two operands as the real and imaginary components,
-respectively.
+Apply `+`, `-` or `*` to the two real operands in order without additional overflow checks.
 
 When a rational and a floating-point operand promote to `BigFloat`, convert both to
 `BigFloat` before applying `op`, rounding the rational once from its exact value to the
@@ -111,14 +109,13 @@ preserving the sign of the `BigFloat` operand, even when it is an infinity or Na
 # Examples
 ```jldoctest
 julia> setprecision(BigFloat, 8) do
-           $(exactApply|>repr)(+, BigFloat(-256), Int64(257)) == 1
+           $(accurateApply|>repr)(+, BigFloat(-256), Int64(257)) == 1
        end
 true
 ```
 """
-function exactApply(op::F, lObj::T, rObj::S
-                    ) where {F<:Union{typeof(+), typeof(-), typeof(*), Type{Complex}}, 
-                             T<:Real, S<:Real}
+function accurateApply(op::F, lObj::T, rObj::S
+                       ) where {F<:Union{typeof(+), typeof(-), typeof(*)}, T<:Real, S<:Real}
     if ((T <: Rational && S <: AbstractFloat) || (S <: Rational && T <: AbstractFloat)) &&
        promote_type(T, S) === BigFloat
         op(accurateConvert(BigFloat, lObj), accurateConvert(BigFloat, rObj))
@@ -126,30 +123,41 @@ function exactApply(op::F, lObj::T, rObj::S
         op(lObj, rObj)
     end
 end
-#> Use `BigInt` to keep integer operands exact until MPFR rounds the arithmetic result.
-#> Even with sufficient significand precision, conversion to `BigFloat` can overflow.
-#> For example, with `p=8`, `BigFloat(257, precision=p) == 256.0` (i.e., finite saturation
-#> ), but `setprecision(BigFloat, p) do; BigFloat(-255) + BigInt(257) end` returns `2`.
-function exactApply(::typeof(+), lObj::BigFloat, rObj::BitTInteger)
+#> Use `BigInt` to keep integer operands exact until MPFR rounds the arithmetic result. 
+#> With the default exponent range, `BigFloat(257; precision=8)` rounds to 256. 
+#> Even 256 bits of precision cannot prevent overflow when MPFR's maximum exponent 
+#> (`emax`) is too small. The following example shows that by using `BigInt`, one can still 
+#> obtain correct result for `-255 + 257` (assumes default rounding).
+#>> let M = Base.MPFR, old = M.get_emax()
+#>>     try
+#>>         M.set_emax!(8) #> Finite BigFloat magnitudes must now be below 2^8
+#>>         x = BigFloat(-255)
+#>>         (x + BigFloat(257; precision=256), x + BigInt(257)) #> (Inf, 2.0)
+#>>     finally
+#>>         M.set_emax!(old)
+#>>     end
+#>> end
+function accurateApply(::typeof(+), lObj::BigFloat, rObj::BitTInteger)
     iszero(rObj) ? BigFloat(lObj) : lObj + BigInt(rObj)
 end
 
-exactApply(::typeof(+), lObj::BitTInteger, rObj::BigFloat) = exactApply(+, rObj, lObj)
+accurateApply(::typeof(+), lObj::BitTInteger, rObj::BigFloat) = accurateApply(+, rObj, lObj)
 
-function exactApply(::typeof(-), lObj::BigFloat, rObj::BitTInteger)
+function accurateApply(::typeof(-), lObj::BigFloat, rObj::BitTInteger)
     iszero(rObj) ? BigFloat(lObj) : lObj - BigInt(rObj)
 end
 
-function exactApply(::typeof(-), lObj::BitTInteger, rObj::BigFloat)
+function accurateApply(::typeof(-), lObj::BitTInteger, rObj::BigFloat)
     iszero(lObj) && (return -rObj)
+    #> On cancellation, `BigInt(-1) - BigFloat(-1)` can give -0.0 under `RoundNearest`.
     lObj == rObj ? rObj - rObj : BigInt(lObj) - rObj
 end
 
-function exactApply(::typeof(*), lObj::BigFloat, rObj::BitTInteger)
+function accurateApply(::typeof(*), lObj::BigFloat, rObj::BitTInteger)
     (rObj isa Bool) ? BigFloat(lObj * rObj) : lObj * BigInt(rObj)
 end
 
-exactApply(::typeof(*), lObj::BitTInteger, rObj::BigFloat) = exactApply(*, rObj, lObj)
+accurateApply(::typeof(*), lObj::BitTInteger, rObj::BigFloat) = accurateApply(*, rObj, lObj)
 
 
 """
@@ -222,8 +230,9 @@ implementations.
 
 !!! note "Promotion of complex components"
     If a `Complex` input has a nonconcrete component type, the result retains the
-    individual types of the computed parts. Otherwise, the complex constructor promotes
-    the parts as usual.
+    individual types of the computed parts; otherwise, the parts are promoted. An
+    unchanged imaginary component can still be rounded during promotion. In particular,
+    a rational component promoted to `BigFloat` is rounded once from its exact value.
 
 # Examples
 ```jldoctest
@@ -250,13 +259,13 @@ function adaptAdd(num1::T1, num2::T2, canonicalNaN::Bool=true) where {T1<:Real, 
     res = if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
         Base.Checked.checked_add(num1, num2)
     else
-        exactApply(+, num1, num2)
+        accurateApply(+, num1, num2)
     end
     canonicalNaN ? canonicalizeNaN(res) : res
 end
 
 function adaptAdd(num1::BigFloat, num2::BitTInteger, canonicalNaN::Bool=true)
-    res = exactApply(+, num1, num2)
+    res = accurateApply(+, num1, num2)
     canonicalNaN ? canonicalizeNaN(res) : res
 end
 
@@ -292,9 +301,9 @@ floating-point value and the exact integer value to perform multiplication, then
 resulting product to the working precision. Multiplication by `false` returns a signed zero 
 even for `Inf` or `NaN`, following Julia's [strong-zero rule]($CONSTVAR!!strongZeroDocURL).
 
-When promotion converts a rational component to `BigFloat`, the component is rounded
-once from its exact value before the corresponding scalar operation. For other types of
-inputs, this function falls back to calling `*(num1, num2)`.
+When promotion converts a rational component to `BigFloat` for a scalar operation or
+during construction of the result, the component is rounded once from its exact value.
+For other types of inputs, this function falls back to calling `*(num1, num2)`.
 
 # Reproducibility
 For identical built-in input types and stored values, reproducibility assumes IEEE 754
@@ -335,7 +344,7 @@ function adaptMul(num1::Complex{T1}, num2::Complex{T2}, canonicalNaN::Bool=true
     x = if promote_type(typeof(x12), typeof(y12)) <: BitSInteger
         Base.Checked.checked_sub(x12, y12)
     else
-        exactApply(-, x12, y12)
+        accurateApply(-, x12, y12)
     end
     y = adaptAdd(adaptMul(x1, y2, false), adaptMul(y1, x2, false), false)
 
@@ -347,13 +356,13 @@ function adaptMul(num1::T1, num2::T2, canonicalNaN::Bool=true) where {T1<:Real, 
     res = if T1 <: BitTInteger && T2 <: BitTInteger && promote_type(T1, T2) <: BitSInteger
         Base.Checked.checked_mul(num1, num2)
     else
-        exactApply(*, num1, num2)
+        accurateApply(*, num1, num2)
     end
     canonicalNaN ? canonicalizeNaN(res) : res
 end
 
 function adaptMul(num1::BigFloat, num2::BitTInteger, canonicalNaN::Bool=true)
-    res = exactApply(*, num1, num2)
+    res = accurateApply(*, num1, num2)
     canonicalNaN ? canonicalizeNaN(res) : res
 end
 
@@ -497,9 +506,10 @@ function checkEqual(num1::BigFloat, num2::Rational{<:Union{BitSInteger, BitUInte
             setprecision(()->ldexp(num1, k), BigFloat, precision(num1))
         end #> Compute `scaled = num1 * 2^k`
 
-        #> Since `num1` is finite, nonzero and within the current exponent range, scaling 
-        #> it by 2^k cannot underflow. Directed rounding can still turn overflow into 
-        #> finite saturation (i.e., yield the largest finite magnitude instead of infinity).
+        #> Assuming `num1` is within the current MPFR exponent range, a positive 
+        #> shift cannot underflow. Directed rounding can saturate at a finite limit 
+        #> (i.e., the largest finite value of the numeric type), so check that the exponent 
+        #> increased by k even when `scaled` is finite.
         if isinf(scaled) || exponent(scaled) != exponent(num1) + k
             return (iszero∘cmp)(num1, num2)
         end

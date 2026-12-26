@@ -3,7 +3,7 @@ using Paulimorphic: @pauli_str, PauliSum, countStrings, curtail
 using Paulimorphic: neumaierStep, neumaierAdd, neumaierSum, evalMagnitude, extendType
 using Paulimorphic: adaptAdd, adaptMul, adaptConj, adaptNeg, condNeg, toBitIntData
 using Paulimorphic: checkEqual, checkNeg, checkConj, finishNeumaierSum, evalHypotenuse
-using Paulimorphic: exactApply
+using Paulimorphic: accurateApply, genComplex
 
 @testset "Numerics.jl" begin
     @testset "`adaptAdd` and `adaptMul`" begin
@@ -168,20 +168,20 @@ using Paulimorphic: exactApply
                             z = BigFloat(-0.0; precision=128)
                             expected = p == 8 ? 1024 : 1025
                             for y in (false, Int64(0), Int128(0))
-                                @test checkBigMatches(exactApply(+, z, y), -0.0, p)
-                                @test checkBigMatches(exactApply(+, y, z), -0.0, p)
-                                @test checkBigMatches(exactApply(+, x, y), expected, p)
-                                @test checkBigMatches(exactApply(-, z, y), -0.0, p)
-                                @test checkBigMatches(exactApply(-, y, z), 0.0, p)
-                                @test checkBigMatches(exactApply(-, x, y), expected, p)
-                                @test checkBigMatches(exactApply(-, y, x), -expected, p)
+                                @test checkBigMatches(accurateApply(+, z, y), -0.0, p)
+                                @test checkBigMatches(accurateApply(+, y, z), -0.0, p)
+                                @test checkBigMatches(accurateApply(+, x, y), expected, p)
+                                @test checkBigMatches(accurateApply(-, z, y), -0.0, p)
+                                @test checkBigMatches(accurateApply(-, y, z), 0.0, p)
+                                @test checkBigMatches(accurateApply(-, x, y), expected, p)
+                                @test checkBigMatches(accurateApply(-, y, x), -expected, p)
                             end
-                            @test checkBigMatches(exactApply(*, x, true), expected, p)
-                            @test checkBigMatches(exactApply(*, true, x), expected, p)
-                            @test checkBigMatches(exactApply(*, n, false), -0.0, p)
+                            @test checkBigMatches(accurateApply(*, x, true), expected, p)
+                            @test checkBigMatches(accurateApply(*, true, x), expected, p)
+                            @test checkBigMatches(accurateApply(*, n, false), -0.0, p)
                             inf = BigFloat(-Inf; precision=128)
-                            @test checkBigMatches(exactApply(*, false, inf), -0.0, p)
-                            @test isnan(exactApply(*, Int8(0), inf))
+                            @test checkBigMatches(accurateApply(*, false, inf), -0.0, p)
+                            @test isnan(accurateApply(*, Int8(0), inf))
                             @test all(((), (true,), (false,))) do arg
                                 checkBigMatches(adaptMul(x, true, arg...), expected, p) &&
                                 checkBigMatches(adaptMul(true, x, arg...), expected, p) &&
@@ -257,12 +257,10 @@ using Paulimorphic: exactApply
             @test adaptMul(1.0, big(258)//257) == 1
             @test iszero(adaptAdd(big(258)//257, -1.0))
 
-            #> The order of the operands matters for subtraction and complex construction
+            #> The order of the operands matters for subtraction
             q = 258//257
-            @test exactApply(-, q, BigFloat(2)) == -1
-            @test exactApply(-, BigFloat(2), q) == 1
-            @test exactApply(Complex, q, BigFloat(2)) == complex(1, 2)
-            @test exactApply(Complex, BigFloat(2), q) == complex(2, 1)
+            @test accurateApply(-, q, BigFloat(2)) == -1
+            @test accurateApply(-, BigFloat(2), q) == 1
 
             #> An unmodified component of a heterogeneous input keeps its original type
             z = adaptAdd(BigFloat(-1), Complex{Real}(q, q))
@@ -271,6 +269,38 @@ using Paulimorphic: exactApply
             #> Mixed floating-point arithmetic uses the unrounded Float64 operand
             @test adaptAdd(BigFloat(-256), 257.0) == 1
             @test adaptMul(257.0, BigFloat(3)) == 772
+        end
+    end
+
+    @testset "Arithmetic and complex construction" begin
+        @test genComplex(Val(true), Int16(2), 3.0) === ComplexF64(2, 3)
+        setprecision(BigFloat, 8) do
+            x = BigFloat(1025; precision=64)
+            n = Int64(257)
+            @test !applicable(accurateApply, Complex, x, n)
+            @test accurateApply(+, BigFloat(-256), n) == 1
+            @test accurateApply(*, n, BigFloat(3)) == 772
+
+            #> Promotion rounds the integer component and preserves the stored float
+            z = genComplex(Val(true), x, n)
+            @test z isa Complex{BigFloat}
+            @test real(z) == 1025 && precision(real(z)) == 64
+            @test imag(z) == 256 && precision(imag(z)) == 8
+            w = genComplex(Val(false), x, n)
+            @test w isa Complex{Union{BigFloat, Int64}}
+            @test real(w) == 1025 && precision(real(w)) == 64 && imag(w) === n
+
+            #> Rounding the two integers before division would give 258/256
+            for q in (258//257, big(258)//257)
+                @test genComplex(Val(true), q, BigFloat(2)) == complex(1, 2)
+                @test genComplex(Val(true), BigFloat(2), q) == complex(2, 1)
+                @test imag(genComplex(Val(false), x, q)) === q
+            end
+
+            #> Only the real part participates in addition. The imaginary part
+            #> follows the component promotion rule of the original complex input.
+            @test adaptAdd(BigFloat(-256), complex(n, n)) == complex(1, 256)
+            @test imag(adaptAdd(BigFloat(-256), Complex{Real}(n, n))) === n
         end
     end
 
@@ -459,8 +489,7 @@ using Paulimorphic: exactApply
                 end
             end
         end
-        #> This stress test intentionally changes MPFR's internal exponent limit:
-        #>> all MPFR operands remain in range and only the intermediate `x*2` can overflow
+        #> Restrict the MPFR exponent range while keeping the BigFloat inputs in range
         @testset "Restricted MPFR exponent range" begin
             M = Base.MPFR
             old = M.get_emax()
@@ -473,22 +502,26 @@ using Paulimorphic: exactApply
                     for mode in (RoundNearest, RoundUp, RoundDown, RoundToZero,
                                  RoundFromZero)
                         setrounding(BigFloat, mode) do
-                            #> 128 * 2 can saturate at 255, but 128 != 255/2.
+                            #> 128 * 2 can saturate at 255, but 128 != 255/2
                             checkPair(BigFloat(128), 255//2, false, false)
                             checkPair(BigFloat(-128), -255//2, false, false)
                             checkPair(BigFloat(127.5), 255//2, true, false)
 
-                            #> Only the intermediate integer would exceed the range.
+                            #> Only the intermediate integer would exceed the range
                             for T in (Int32, Int64, Int128, UInt128)
                                 a = T(257)
                                 b = BigFloat(255)
                                 @test adaptAdd(-b, a) == 2
-                                @test exactApply(-, a, b) == 2
-                                @test exactApply(-, b, a) == -2
+                                @test accurateApply(-, a, b) == 2
+                                @test accurateApply(-, b, a) == -2
                                 @test adaptMul(BigFloat(0.5), T(258)) == 129
                             end
                         end
                     end
+                end
+                #> Extra precision cannot extend the exponent range of BigFloat
+                setprecision(BigFloat, 256) do
+                    @test adaptAdd(BigFloat(-255), Int128(257)) == 2
                 end
                 for e in (101, 100, 11, 10)
                     M.set_emax!(e)
@@ -513,8 +546,8 @@ using Paulimorphic: exactApply
     end
 
     @testset "Heap-allocation-free check" begin
-        #> `@allocated` is evaluated twice, so that the first one absorbs the compilation
-        #> For the second evaluation, each adaptive operation should be allocation free
+        #> `@allocated` is evaluated twice, so that the first one absorbs the compilation.
+        #> For the second evaluation, each adaptive operation should be allocation free.
         for x in (3, 1.5, 1//2, Complex(1, 2), 1.0 + 2.0im, Complex(1//2, -1//3))
             for f in (adaptAdd, adaptMul, checkNeg, checkConj)
                 @allocated f(x, x)
@@ -623,7 +656,7 @@ using Paulimorphic: exactApply
         @test neumaierSum(ComplexF64[1e16+im, 1.0+im, -1e16-2im]) == ComplexF64(1.0, 0.0)
         @test neumaierSum(Float64[]) == 0.0
         #> A sum that is not finite is the one that plain additions give, instead of a 
-        #> `NaN` made by a residue that is not finite either
+        #> `NaN` made by a residue that is not finite either.
         @test neumaierSum([1e308, 1e308]) === 1e308 + 1e308 === Inf
         @test neumaierSum([Inf, 1.0]) === Inf && neumaierSum([1.0, -Inf, 2.0]) === -Inf
         @test isnan(neumaierSum([Inf, -Inf])) && isnan(neumaierSum([1.0, NaN]))
@@ -718,7 +751,7 @@ using Paulimorphic: exactApply
         @test evalMagnitude(Complex{Real}(Float16(0), Int32(100_000))) == 100_000.0
         @test_throws ArgumentError evalMagnitude(Complex{Real}(NaN, 1), false)
 
-        #> The real-axis shortcut must preserve the common floating-point type.
+        #> The real-axis shortcut must preserve the common floating-point type
         n = Int64(2)^24 + 1
         @test evalMagnitude(Complex{Real}(n, 0f0)) === Float64(n)
         @test evalMagnitude(Complex{Real}(0f0, n)) === Float64(n)
@@ -733,16 +766,16 @@ using Paulimorphic: exactApply
             end
         end
         setprecision(BigFloat, 8) do
-            #> 258/257 lies just below the midpoint between 1 and 1 + 1/128.
+            #> 258/257 lies just below the midpoint between 1 and 1 + 1/128
             q = big(258)//257
             @test evalMagnitude(q) == evalMagnitude(complex(q)) == 1
             @test evalMagnitude(Complex{Real}(258//257, zero(BigFloat))) == 1
-            #> A Float64 intermediate rounds this integer to an exact midpoint.
+            #> A Float64 intermediate rounds this integer to an exact midpoint
             n = Int64(2)^53 + Int64(2)^45 + 1
             @test evalMagnitude(Complex{Real}(n, zero(BigFloat))) == BigFloat(n)
         end
 
-        #> Check the helper directly because the real-axis shortcut can bypass it.
+        #> Check the helper directly because the real-axis shortcut can bypass it
         for T in (Float16, Float32, Float64)
             @test iszero(evalHypotenuse(zero(T), zero(T)))
             u = nextfloat(zero(T))
@@ -751,7 +784,7 @@ using Paulimorphic: exactApply
             @test_throws ArgumentError evalMagnitude(complex(T(NaN), zero(T)), false)
         end
 
-        #> A cutoff rounded up to a subnormal component must not hide its contribution.
+        #> A cutoff rounded up to a subnormal component must not hide its contribution
         for (T, nx, ny) in ((Float16, 2016, 45), (Float32, 16777215, 4096),
                             (Float64, 9007199254740991, 94906266))
             u = nextfloat(zero(T))
@@ -772,7 +805,7 @@ using Paulimorphic: exactApply
 
         setprecision(BigFloat, 8) do
             y = BigFloat(20; precision=64)
-            #> Round the signed input first. In particular, -257 rounds up to -256.
+            #> Round the signed input first. In particular, -257 rounds up to -256
             xNeg = BigFloat(-257; precision=64)
             for (mode, expected) in ((RoundNearest, 256), (RoundToZero, 256),
                                      (RoundFromZero, 258), (RoundUp, 256), (RoundDown, 258))
@@ -784,7 +817,7 @@ using Paulimorphic: exactApply
                 end
             end
 
-            #> At 8 bits, 257 rounds to 256 before computing the hypotenuse.
+            #> At 8 bits, 257 rounds to 256 before computing the hypotenuse
             @test evalMagnitude(Complex{AbstractFloat}(257.0, y)) == 256
             @test evalMagnitude(Complex{Real}(y, Int32(257))) == 256
             @test evalMagnitude(Complex{BigInt}(257, 20)) == 256
@@ -820,7 +853,7 @@ using Paulimorphic: exactApply
         @test evalMagnitude(ComplexF64(1e-300, 1e-300)) == Float64(sqrt(big(2.0)) * 1e-300)
 
         #> Generic values: within a few ulps of `abs` (`hypot`), whose last bit is 
-        #> hardware-dependent, whereas `evalMagnitude` is reproducible everywhere
+        #> hardware-dependent, whereas `evalMagnitude` is reproducible everywhere.
         for c in (0.23665594309283294 + 0.03906366194959983im, 
                   0.006570505490472972 - 0.01410983396709257im, 1.0 - 1.0im, 1f0 + 2f0im)
             @test abs(evalMagnitude(c) - abs(c)) <= 2eps(abs(c))

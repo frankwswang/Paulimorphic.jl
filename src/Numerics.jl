@@ -92,15 +92,17 @@ canonicalizeNaN(num::Float64) = ifelse(isnan(num), NaN64::Float64, num)
 
 Apply `+`, `-` or `*` to the two real operands in order without additional overflow checks.
 
-When a rational and a floating-point operand promote to `BigFloat`, convert both to
-`BigFloat` before applying `op`, rounding the rational once from its exact value to the
-working precision. For other pairs, use the original operand types unless the integer
+When a rational and a floating-point operand promote to `BigFloat`, convert both to 
+`BigFloat` before applying `op`, rounding the rational once from its exact value to the 
+working precision. For other pairs, use the original operand types unless the integer 
 handling described below applies.
 
-For arithmetic on a `BigFloat` and a `$BitTInteger`, use both operands without rounding
-and round the result to the working precision of `BigFloat`. Adding integer zero to a
-`BigFloat` zero or subtracting integer zero from it preserves the sign of the `BigFloat`
-zero. Subtracting a `BigFloat` from integer zero negates the `BigFloat` operand.
+For a `BigFloat` and a `$BuiltinInteger`, use the full stored floating-point value 
+and the exact integer value, then round the result to the working precision of `BigFloat`. 
+Adding integer zero to a `BigFloat` zero or subtracting integer zero from it preserves 
+the sign of the `BigFloat` zero. Subtracting a `BigFloat` from integer zero negates the 
+`BigFloat` operand. Subtracting equal nonzero operands gives `-0.0` under `RoundDown` and 
+`+0.0` otherwise.
 
 For `*`, multiplying a `BigFloat` by `true` rounds the `BigFloat` operand to the 
 working precision. Multiplying it by `false` returns zero at that precision while 
@@ -137,27 +139,29 @@ end
 #>>         M.set_emax!(old)
 #>>     end
 #>> end
-function accurateApply(::typeof(+), lObj::BigFloat, rObj::BitTInteger)
+function accurateApply(::typeof(+), lObj::BigFloat, rObj::BuiltinInteger)
     iszero(rObj) ? BigFloat(lObj) : lObj + BigInt(rObj)
 end
 
-accurateApply(::typeof(+), lObj::BitTInteger, rObj::BigFloat) = accurateApply(+, rObj, lObj)
+accurateApply(::typeof(+), lObj::BuiltinInteger, rObj::BigFloat) =
+accurateApply(+, rObj, lObj)
 
-function accurateApply(::typeof(-), lObj::BigFloat, rObj::BitTInteger)
+function accurateApply(::typeof(-), lObj::BigFloat, rObj::BuiltinInteger)
     iszero(rObj) ? BigFloat(lObj) : lObj - BigInt(rObj)
 end
 
-function accurateApply(::typeof(-), lObj::BitTInteger, rObj::BigFloat)
+function accurateApply(::typeof(-), lObj::BuiltinInteger, rObj::BigFloat)
     iszero(lObj) && (return -rObj)
     #> On cancellation, `BigInt(-1) - BigFloat(-1)` can give -0.0 under `RoundNearest`.
     lObj == rObj ? rObj - rObj : BigInt(lObj) - rObj
 end
 
-function accurateApply(::typeof(*), lObj::BigFloat, rObj::BitTInteger)
+function accurateApply(::typeof(*), lObj::BigFloat, rObj::BuiltinInteger)
     (rObj isa Bool) ? BigFloat(lObj * rObj) : lObj * BigInt(rObj)
 end
 
-accurateApply(::typeof(*), lObj::BitTInteger, rObj::BigFloat) = accurateApply(*, rObj, lObj)
+accurateApply(::typeof(*), lObj::BuiltinInteger, rObj::BigFloat) =
+accurateApply(*, rObj, lObj)
 
 
 """
@@ -205,26 +209,25 @@ end
 Return the sum of `num1` and `num2` with adaptive overflow checking. For inputs that can be 
 promoted to `$BitTInteger` (or `$(Complex{<:BitTInteger})`), this function will throw an 
 `OverflowError` on signed overflow during the addition. For a `BigFloat` and a 
-`$BitTInteger` input, this function uses the full stored floating-point value and the exact 
-integer value to perform addition, then rounds the resulting sum to the working precision. 
-Adding an integer zero (including `false`) to a `BigFloat` preserves the sign of the 
-floating-point operand if it is zero. The result is returned at the working precision, 
-which may lead to rounding. For a `Real` and a `Complex` input, only the real parts are 
-added. When promotion converts a rational component to `BigFloat`, the component is
-rounded once from its exact value before addition. For other types of inputs, this
+`$BuiltinInteger` input, this function uses the full stored floating-point value and 
+the exact integer value, then rounds the sum to the working precision of `BigFloat`. 
+Adding integer zero (including `false`) to a `BigFloat` zero preserves the sign of the 
+`BigFloat` zero. For a `Real` and a `Complex` input, only the real parts are 
+added. When promotion converts a rational component to `BigFloat`, the component is 
+rounded once from its exact value before addition. For other types of inputs, this 
 function falls back to calling `+(num1, num2)`.
 
 # Reproducibility
 Under the assumption that the inputs (e.g., standard numeric types in Julia such as 
-`Float64`) follow the IEEE 754 standard (round to nearest, ties to even; gradual underflow)
-and use Julia's default
-[MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts), the
+`Float64`) follow the IEEE 754 standard (round to nearest, ties to even; gradual underflow) 
+and use Julia's default 
+[MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts), the 
 result of this function is reproducible across hardware platforms for inputs of the same 
 concrete types and stored values. When `canonicalNaN=true`, each NaN component (via 
-`isnan`) of the returned value is canonicalized to have the same bit pattern across hardware
-platforms as well. When `canonicalNaN=false`, such canonicalization is excluded from 
-the reproducibility guarantee. Subsequent computations that depend on these bit patterns 
-may therefore produce platform-dependent results. For user-defined numeric types, 
+`isnan`) of the returned value is canonicalized to have the same bit pattern across 
+hardware platforms as well. When `canonicalNaN=false`, such canonicalization is excluded 
+from the reproducibility guarantee. Subsequent computations that depend on these bit 
+patterns may therefore produce platform-dependent results. For user-defined numeric types, 
 reproducibility of this function additionally depends on their arithmetic and conversion 
 implementations.
 
@@ -296,9 +299,9 @@ separate scalar operations. When the inputs can be promoted to `$BitTInteger` (o
 operation overflows. For a complex input with a nonconcrete component type, the result
 retains the individual types of the computed parts. Otherwise the parts are promoted.
 
-For a `BigFloat` and a `$BitTInteger` input, this function uses the full stored 
-floating-point value and the exact integer value to perform multiplication, then rounds the 
-resulting product to the working precision. Multiplication by `false` returns a signed zero 
+For a `BigFloat` and a `$BuiltinInteger` input, this function uses the full stored 
+floating-point value and the exact integer value, then rounds the product to the working 
+precision of `BigFloat`. Multiplication by `false` returns a signed zero 
 even for `Inf` or `NaN`, following Julia's [strong-zero rule]($CONSTVAR!!strongZeroDocURL).
 
 When promotion converts a rational component to `BigFloat` for a scalar operation or

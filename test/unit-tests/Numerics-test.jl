@@ -151,14 +151,29 @@ using Paulimorphic: accurateApply, genComplex
 
                     #> Distinguish exact cancellation from subtraction of integer zero
                     w = Complex{Int32}(1, 1)
-                    a = Complex{Real}(Int32(-1), BigFloat(-1))
-                    @test isequal(real(adaptMul(a, w)), zero(BigFloat))
-                    b = Complex{Real}(Int32(0), zero(BigFloat))
-                    @test isequal(real(adaptMul(b, w)), -zero(BigFloat))
-                    setrounding(BigFloat, RoundDown) do
-                        c = Complex{Real}(zero(BigFloat), Int32(0))
-                        @test isequal(real(adaptMul(c, w)), zero(BigFloat))
-                        @test isequal(real(adaptMul(a, w)), -zero(BigFloat))
+                    for T in (Int32, BigInt)
+                        a = Complex{Real}(T(-1), BigFloat(-1))
+                        @test isequal(real(adaptMul(a, w)), zero(BigFloat))
+                        b = Complex{Real}(T(0), zero(BigFloat))
+                        @test isequal(real(adaptMul(b, w)), -zero(BigFloat))
+                        setrounding(BigFloat, RoundDown) do
+                            c = Complex{Real}(zero(BigFloat), T(0))
+                            @test isequal(real(adaptMul(c, w)), zero(BigFloat))
+                            @test isequal(real(adaptMul(a, w)), -zero(BigFloat))
+                        end
+                    end
+
+                    #> At 8 bits, rounding 257 to 256 before arithmetic loses the low bit.
+                    #> Scale by a power of two to exceed `typemax(UInt128)`.
+                    setprecision(BigFloat, 8) do
+                        scale = BigInt(1) << 128
+                        n, x, y = 257scale, BigFloat(256scale), BigFloat(3)
+                        @test checkBigMatches(accurateApply(+, -x, n), scale, 8)
+                        @test checkBigMatches(accurateApply(+, n, -x), scale, 8)
+                        @test checkBigMatches(accurateApply(-, x, n), -scale, 8)
+                        @test checkBigMatches(accurateApply(-, n, x), scale, 8)
+                        @test checkBigMatches(accurateApply(*, y, n), 772scale, 8)
+                        @test checkBigMatches(accurateApply(*, n, y), 772scale, 8)
                     end
 
                     for p in (8, 256)
@@ -167,7 +182,7 @@ using Paulimorphic: accurateApply, genComplex
                             x = BigFloat(1025; precision=128)
                             z = BigFloat(-0.0; precision=128)
                             expected = p == 8 ? 1024 : 1025
-                            for y in (false, Int64(0), Int128(0))
+                            for y in (false, Int64(0), Int128(0), BigInt(0))
                                 @test checkBigMatches(accurateApply(+, z, y), -0.0, p)
                                 @test checkBigMatches(accurateApply(+, y, z), -0.0, p)
                                 @test checkBigMatches(accurateApply(+, x, y), expected, p)
@@ -182,6 +197,8 @@ using Paulimorphic: accurateApply, genComplex
                             inf = BigFloat(-Inf; precision=128)
                             @test checkBigMatches(accurateApply(*, false, inf), -0.0, p)
                             @test isnan(accurateApply(*, Int8(0), inf))
+                            @test isnan(accurateApply(*, BigInt(0), inf))
+                            @test isnan(accurateApply(*, inf, BigInt(0)))
                             @test all(((), (true,), (false,))) do arg
                                 checkBigMatches(adaptMul(x, true, arg...), expected, p) &&
                                 checkBigMatches(adaptMul(true, x, arg...), expected, p) &&
@@ -508,7 +525,7 @@ using Paulimorphic: accurateApply, genComplex
                             checkPair(BigFloat(127.5), 255//2, true, false)
 
                             #> Only the intermediate integer would exceed the range
-                            for T in (Int32, Int64, Int128, UInt128)
+                            for T in (Int32, Int64, Int128, UInt128, BigInt)
                                 a = T(257)
                                 b = BigFloat(255)
                                 @test adaptAdd(-b, a) == 2

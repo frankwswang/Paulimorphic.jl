@@ -107,8 +107,8 @@ even if that operand is infinite or NaN.
 
 When a `Rational` and an `AbstractFloat` promote to `BigFloat`, both operands are converted 
 to `BigFloat` before applying `op`. An existing `BigFloat` retains its stored precision. 
-If the numerator fits in the active MPFR exponent range, the rational is rounded once 
-from its exact value to the working precision.
+The rational is rounded once from its exact value to the working precision, even if 
+its numerator exceeds the active MPFR exponent range.
 
 For all other operand pairs, this function falls back to calling `op(lObj, rObj)`.
 
@@ -974,4 +974,61 @@ end
 #> (...abcd, ...ijkl) -> ......aibjckdl
 function interleaveBits(::Type{UInt128}, oddWord::Unsigned, evenWord::Unsigned)
     (spreadBits(UInt128, oddWord) << 1) | spreadBits(UInt128, evenWord)
+end
+
+
+#> Compute the dyadic-rational representation of `c`, `m/2^k`, with the smallest 
+#> nonnegative `k`, and return `(m, k)`. If `k > 0`, at least one component of `m` is odd. 
+#> `Float64` represents all instances of `IEEE754Float` exactly.
+function computeDyadicParts(c::RealOrComplex{<:IEEE754Float})
+    function splitComponent(x::IEEE754Float)
+        iszero(x) && (return (Int64(0), 0))
+        f, e = (frexp∘Float64)Float64(x)
+        n = (Int64∘ldexp)(f, precision(Float64))
+        t = trailing_zeros(n)
+        n >> t, e - precision(Float64) + t
+    end
+
+    a, i = (splitComponent∘real)(c)
+    b, j = (splitComponent∘imag)(c)
+    k = max(0, -i, -j)
+    i = iszero(a) ? 0 : i + k
+    j = iszero(b) ? 0 : j + k
+
+    #> Bound each magnitude by `typemax(Int64)` so even the sum of two products 
+    #> with `Int64` components fits in `Int128`. Use `BigInt` for larger numerators.
+    if i < (leading_zeros∘abs)(a) && j < (leading_zeros∘abs)(b)
+        return ((c isa Real ? a << i : complex(a << i, b << j)), unsigned(k))
+    end
+    (c isa Real ? big(a) << i : complex(big(a) << i, big(b) << j)), unsigned(k)
+end
+
+
+#> Return the map `z -> z * m / 2^k` with an exact result in `Complex{T}`. For real `m` 
+#> and `k > 0`, `m` is odd, so divisibility can be tested before multiplying. For complex 
+#> `m`, combine the products first to allow cancellation between fractional terms.
+function genDyadicMultiplier(::Type{T}, m::RealOrComplex{<:Signed}, 
+                             k::UInt) where {T<:Signed}
+    function mulDyadicRational(z::Complex{<:Signed})
+        x, y = reim(m isa Real ? z : widemul(z, m))
+        bits = x | y
+
+        hasInexactError = if bits isa BitSInteger
+            unit = one(unsigned(bits))
+            !iszero(bits & ((unit << k) - unit))
+        else
+            !iszero(bits) && trailing_zeros(bits) < k
+        end
+
+        function throwInexactProdError()
+            #> Construct the exact product for the exception
+            exactVal = widemul(z, m) // (big(1) << k)
+            throw(InexactError(:convert, Complex{T}, exactVal))
+        end
+
+        hasInexactError && throwInexactProdError()
+
+        q = complex(x >> k, y >> k)
+        Complex{T}(m isa Real ? widemul(q, m) : q)
+    end
 end

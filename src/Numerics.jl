@@ -87,33 +87,40 @@ canonicalizeNaN(num::Float64) = ifelse(isnan(num), NaN64::Float64, num)
 
 
 """
-    accurateApply(op::Union{typeof(+), typeof(-), typeof(*)},
+    accurateApply(op::Union{typeof(+), typeof(-), typeof(*)}, 
                   lObj::Real, rObj::Real) -> Real
 
-Apply `+`, `-` or `*` to the two real operands in order without additional overflow checks.
+Apply `op` to `lObj` and `rObj` in that order without additional overflow checks.
 
-When a rational and a floating-point operand promote to `BigFloat`, convert both to 
-`BigFloat` before applying `op`, rounding the rational once from its exact value to the 
-working precision. For other pairs, use the original operand types unless the integer 
-handling described below applies.
+For a `BigFloat` and a `$BuiltinInteger`, this function uses the full stored floating-point 
+value and the exact integer value; it rounds only the result to the working precision of 
+`BigFloat`.
 
-For a `BigFloat` and a `$BuiltinInteger`, use the full stored floating-point value 
-and the exact integer value, then round the result to the working precision of `BigFloat`. 
 Adding integer zero to a `BigFloat` zero or subtracting integer zero from it preserves 
-the sign of the `BigFloat` zero. Subtracting a `BigFloat` from integer zero negates the 
-`BigFloat` operand. Subtracting equal nonzero operands gives `-0.0` under `RoundDown` and 
-`+0.0` otherwise.
+the sign of the `BigFloat` zero. Subtracting a `BigFloat` from integer zero negates 
+the `BigFloat` operand. When a nonzero integer and a `BigFloat` are equal, subtracting 
+either from the other gives `-0.0` under `RoundDown` and `+0.0` otherwise.
 
-For `*`, multiplying a `BigFloat` by `true` rounds the `BigFloat` operand to the 
-working precision. Multiplying it by `false` returns zero at that precision while 
-preserving the sign of the `BigFloat` operand, even when it is an infinity or NaN.
+Multiplying a `BigFloat` by `true` rounds it to the working precision. Multiplying it 
+by `false` returns zero at that precision with the sign of the `BigFloat` operand, 
+even if that operand is infinite or NaN.
+
+When a `Rational` and an `AbstractFloat` promote to `BigFloat`, both operands are converted 
+to `BigFloat` before applying `op`. An existing `BigFloat` retains its stored precision. 
+If the numerator fits in the active MPFR exponent range, the rational is rounded once 
+from its exact value to the working precision.
+
+For all other operand pairs, this function falls back to calling `op(lObj, rObj)`.
 
 # Examples
+At eight bits of precision, the integer `257` remains exact during addition, while 
+`257//1` rounds to `256` before addition:
 ```jldoctest
 julia> setprecision(BigFloat, 8) do
-           $(accurateApply|>repr)(+, BigFloat(-256), Int64(257)) == 1
+           x, n = BigFloat(-256), BigInt(257)
+           ($(accurateApply|>repr)(+, x, n), $(accurateApply|>repr)(+, x, n//1))
        end
-true
+(1.0, 0.0)
 ```
 """
 function accurateApply(op::F, lObj::T, rObj::S

@@ -60,6 +60,41 @@ function toAdjoint end #> From Operations.jl
 
 
 #> Functions that direct manipulate types
+"""
+    accurateConvert(::Type{T}, num) where {T} -> T
+
+Convert `num` to the target type `T` using `convert(T, num)` except in the cases described 
+below, where specialized rules are applied.
+
+When converting a `Rational` to `BigFloat`, round the exact quotient once to the 
+working precision using the current rounding mode, provided the numerator fits in 
+the active MPFR exponent range. Converting a `BigFloat` to `BigFloat` preserves its 
+stored precision. For a real input and target type `AbstractFloat`, apply these rules with 
+`float(typeof(num))` as the target type.
+
+For a target type `Complex{S}`, convert each component to `S` using the above rules. 
+A real input supplies a zero imaginary part. When converting a `Complex` to a real type, 
+convert only its real part if its imaginary part is zero.
+
+When converting `src` to `Memory{T}`, return `src` itself if `src isa Memory{T}`. 
+Otherwise, allocate a new `Memory{T}` of the same length and convert each element 
+to `T` using the above rules.
+
+# Examples
+```jldoctest
+julia> setprecision(BigFloat, 8) do
+           z = Complex{Real}(BigFloat(1025; precision=64), 258//257)
+           w = $(accurateConvert|>repr)(Complex{BigFloat}, z)
+           (real(w) == 1025, precision(real(w)), imag(w) == 1, precision(imag(w)))
+       end
+(true, 64, true, 8)
+
+julia> let src = Memory{Int}([1, 2])
+           $(accurateConvert|>repr)(Memory{Int}, src) === src
+       end
+true
+```
+"""
 function accurateConvert(::Type{BigFloat}, num::Rational)
     n = numerator(num)
     #> Keep both integers exact so only the quotient is rounded

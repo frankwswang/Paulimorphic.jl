@@ -93,14 +93,14 @@ function checkHiddenAPI(mod::Module, exempt::AbstractVector=[])
 end
 
 @testset "Hidden API check" begin
-    exempt = [Paulimorphic.collectFrustrationEdges, Paulimorphic.pasteBits!,
-              Paulimorphic.shiftBits!, Paulimorphic.stampBits!, Paulimorphic.genMemory, 
-              Paulimorphic.PauliTermDict, Paulimorphic.compareBits, 
+    exempt = [Paulimorphic.accurateConvert, Paulimorphic.collectFrustrationEdges, 
+              Paulimorphic.pasteBits!, Paulimorphic.shiftBits!, Paulimorphic.stampBits!, 
+              Paulimorphic.genMemory, Paulimorphic.PauliTermDict, Paulimorphic.compareBits, 
               Paulimorphic.toBitIntData, Paulimorphic.traverseMatrixEntries, 
-              Paulimorphic.dissectTerms, Paulimorphic.genComplex,
-              Paulimorphic.accurateApply, Paulimorphic.canonicalizeNaN,
-              Paulimorphic.adaptAdd, Paulimorphic.adaptMul, Paulimorphic.adaptNeg,
-              Paulimorphic.adaptConj, Paulimorphic.condNeg, Paulimorphic.checkEqual,
+              Paulimorphic.dissectTerms, Paulimorphic.genComplex, 
+              Paulimorphic.accurateApply, Paulimorphic.canonicalizeNaN, 
+              Paulimorphic.adaptAdd, Paulimorphic.adaptMul, Paulimorphic.adaptNeg, 
+              Paulimorphic.adaptConj, Paulimorphic.condNeg, Paulimorphic.checkEqual, 
               Paulimorphic.checkNeg, Paulimorphic.checkConj]
     @test checkHiddenAPI(Paulimorphic, exempt)
 end

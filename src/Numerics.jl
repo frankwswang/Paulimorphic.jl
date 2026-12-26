@@ -86,22 +86,12 @@ canonicalizeNaN(num::Float32) = ifelse(isnan(num), NaN32::Float32, num)
 canonicalizeNaN(num::Float64) = ifelse(isnan(num), NaN64::Float64, num)
 
 
-function adaptForBigFloat(num::BitTInteger)
-    nBits = 8sizeof(num)
-    if num isa Bool || precision(BigFloat) >= nBits
-        num
-    else #> Convert the integer exactly as `convert(BigFloat, num)` could lose precision
-        BigFloat(num; precision=nBits)
-    end
-end
-
-
 """
     exactApply(op::Union{typeof(+), typeof(-), typeof(*), Type{Complex}},
                lObj::Real, rObj::Real) -> Union{Complex, Real}
 
 Apply `op` to the two operands in the given order without additional overflow checks.
-For `Complex`, this function use the two operands as the real and imaginary components, 
+For `Complex`, this function uses the two operands as the real and imaginary components,
 respectively.
 
 When a rational and a floating-point operand promote to `BigFloat`, convert both to
@@ -136,24 +126,27 @@ function exactApply(op::F, lObj::T, rObj::S
         op(lObj, rObj)
     end
 end
-
+#> Use `BigInt` to keep integer operands exact until MPFR rounds the arithmetic result.
+#> Even with sufficient significand precision, conversion to `BigFloat` can overflow.
+#> For example, with `p=8`, `BigFloat(257, precision=p) == 256.0` (i.e., finite saturation
+#> ), but `setprecision(BigFloat, p) do; BigFloat(-255) + BigInt(257) end` returns `2`.
 function exactApply(::typeof(+), lObj::BigFloat, rObj::BitTInteger)
-    iszero(rObj) ? BigFloat(lObj) : lObj + adaptForBigFloat(rObj)
+    iszero(rObj) ? BigFloat(lObj) : lObj + BigInt(rObj)
 end
 
 exactApply(::typeof(+), lObj::BitTInteger, rObj::BigFloat) = exactApply(+, rObj, lObj)
 
 function exactApply(::typeof(-), lObj::BigFloat, rObj::BitTInteger)
-    iszero(rObj) ? BigFloat(lObj) : lObj - adaptForBigFloat(rObj)
+    iszero(rObj) ? BigFloat(lObj) : lObj - BigInt(rObj)
 end
 
 function exactApply(::typeof(-), lObj::BitTInteger, rObj::BigFloat)
-    #> Convert a nonzero integer explicitly to preserve the zero sign on cancellation
-    iszero(lObj) ? -rObj : BigFloat(lObj; precision=8sizeof(lObj)) - rObj
+    iszero(lObj) && (return -rObj)
+    lObj == rObj ? rObj - rObj : BigInt(lObj) - rObj
 end
 
 function exactApply(::typeof(*), lObj::BigFloat, rObj::BitTInteger)
-    (rObj isa Bool) ? BigFloat(lObj * rObj) : lObj * adaptForBigFloat(rObj)
+    (rObj isa Bool) ? BigFloat(lObj * rObj) : lObj * BigInt(rObj)
 end
 
 exactApply(::typeof(*), lObj::BitTInteger, rObj::BigFloat) = exactApply(*, rObj, lObj)

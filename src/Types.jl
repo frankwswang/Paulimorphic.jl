@@ -76,9 +76,9 @@ For a target type `Complex{S}`, convert each component to `S` using the above ru
 A real input supplies a zero imaginary part. When converting a `Complex` to a real type, 
 convert only its real part if its imaginary part is zero.
 
-When converting `src` to `Memory{T}`, return `src` itself if `src isa Memory{T}`. 
-Otherwise, allocate a new `Memory{T}` of the same length and convert each element 
-to `T` using the above rules.
+When `num` is a `Memory` and the target type is `Memory{S}`, return `num` itself if 
+`num isa Memory{S}`. Otherwise, allocate a new `Memory{S}` of the same length and convert 
+each element to `S` using the above rules.
 
 # Examples
 ```jldoctest

@@ -2,7 +2,7 @@ public extendType, evalMagnitude
 
 """
     toBitIntData(::Type{T}, val::Integer, objName::Symbol=:val, 
-                 accessorName::Union{Missing, Symbol}=missing
+                 accessorName::Union{Missing, Symbol}=missing 
                  ) where {T<:$BitSInteger} -> 
     T
 
@@ -30,7 +30,7 @@ toBitIntData(val::Integer, objName::Symbol=:val,
 toBitIntData(Int, val, objName, accessorName)
 
 """
-    toBitIntData(::Type{T}, rng::UnitRange{<:Integer}, objName::Symbol=:rng
+    toBitIntData(::Type{T}, rng::UnitRange{<:Integer}, objName::Symbol=:rng 
                  ) where {T<:$BitSInteger} -> 
     UnitRange{T}
 
@@ -132,7 +132,7 @@ function accurateApply(op::F, lObj::T, rObj::S
         op(lObj, rObj)
     end
 end
-#> Use `BigInt` to keep integer operands exact until MPFR rounds the arithmetic result.
+#> Use `BigInt` to keep integer operands exact until MPFR rounds the arithmetic result. 
 #> With the default exponent range and rounding mode, `BigFloat(257; precision=8)` 
 #> rounds to 256. Even 256 bits of precision cannot prevent overflow when MPFR's 
 #> maximum exponent (`emax`) is too small. In this example with default rounding, 
@@ -159,7 +159,7 @@ end
 
 function accurateApply(::typeof(-), lObj::BuiltinInteger, rObj::BigFloat)
     iszero(lObj) && (return -rObj)
-    #> On cancellation, `BigInt(-1) - BigFloat(-1)` can give -0.0 under `RoundNearest`.
+    #> On cancellation, `BigInt(-1) - BigFloat(-1)` can give -0.0 under `RoundNearest`
     lObj == rObj ? rObj - rObj : BigInt(lObj) - rObj
 end
 
@@ -237,9 +237,9 @@ reproducibility of this function additionally depends on their arithmetic and co
 implementations.
 
 !!! note "Promotion of complex components"
-    If a `Complex` input has a nonconcrete component type, the result retains the
-    individual types of the computed parts; otherwise, the parts are promoted. An
-    unchanged imaginary component can still be rounded during promotion. In particular,
+    If a `Complex` input has a nonconcrete component type, the result retains the 
+    individual types of the computed parts; otherwise, the parts are promoted. An 
+    unchanged imaginary component can still be rounded during promotion. In particular, 
     a rational component promoted to `BigFloat` is rounded once from its exact value.
 
 # Examples
@@ -300,8 +300,8 @@ const CONSTVAR!!strongZeroDocURL = "https://docs.julialang.org/en/v1/manual/math
 Return the product of `num1` and `num2` with adaptive overflow checking. For `Complex` 
 inputs `a + b*im` and `c + d*im`, this function computes `a*c - b*d` and `a*d + b*c` with 
 separate scalar operations. When the inputs can be promoted to `$BitTInteger` (or 
-`$(Complex{<:BitTInteger})`), it will throw an `OverflowError` if any intermediate signed
-operation overflows. For a complex input with a nonconcrete component type, the result
+`$(Complex{<:BitTInteger})`), it will throw an `OverflowError` if any intermediate signed 
+operation overflows. For a complex input with a nonconcrete component type, the result 
 retains the individual types of the computed parts. Otherwise the parts are promoted.
 
 For a `BigFloat` and a `$BuiltinInteger` input, this function uses the full stored 
@@ -309,15 +309,15 @@ floating-point value and the exact integer value, then rounds the product to the
 precision of `BigFloat`. Multiplication by `false` returns a signed zero 
 even for `Inf` or `NaN`, following Julia's [strong-zero rule]($CONSTVAR!!strongZeroDocURL).
 
-When promotion converts a rational component to `BigFloat` for a scalar operation or
-during construction of the result, the component is rounded once from its exact value.
+When promotion converts a rational component to `BigFloat` for a scalar operation or 
+during construction of the result, the component is rounded once from its exact value. 
 For other types of inputs, this function falls back to calling `*(num1, num2)`.
 
 # Reproducibility
-For identical built-in input types and stored values, reproducibility assumes IEEE 754
-arithmetic (round to nearest, ties to even; gradual underflow) and the default MPFR
-settings. Each floating-point product, sum and difference in complex multiplication
-rounds separately without fused multiply-add operations. NaN bit patterns are covered
+For identical built-in input types and stored values, reproducibility assumes IEEE 754 
+arithmetic (round to nearest, ties to even; gradual underflow) and the default MPFR 
+settings. Each floating-point product, sum and difference in complex multiplication 
+rounds separately without fused multiply-add operations. NaN bit patterns are covered 
 for reproducibility only when `canonicalNaN=true`. For user-defined types, reproducibility 
 also depends on their arithmetic and conversion implementations.
 
@@ -391,9 +391,9 @@ adaptMul(num2, num1, canonicalNaN)
 """
     adaptNeg(num::Union{Complex, Real}) -> Union{Complex, Real}
 
-Negate `num`, throwing an `OverflowError` when negating the minimum value of a fixed-width
+Negate `num`, throwing an `OverflowError` when negating the minimum value of a fixed-width 
 signed integer. For a `Complex` input, this overflow check applies to all its components, 
-even when the declared component type is nonconcrete (in which case the result retains the
+even when the declared component type is nonconcrete (in which case the result retains the 
 individual types of the negated parts). For an input with `BigFloat` components, this 
 function preserves the stored precision of each component.
 """
@@ -424,8 +424,8 @@ end
 """
     adaptConj(num::Union{Complex, Real}) -> Union{Complex, Real}
 
-Return the conjugate of `num`. Negating a fixed-width signed integer imaginary part
-throws an `OverflowError` on overflow. A `BigFloat` imaginary part retains its stored
+Return the conjugate of `num`. Negating a fixed-width signed integer imaginary part 
+throws an `OverflowError` on overflow. A `BigFloat` imaginary part retains its stored 
 precision. Both rules also apply when the declared component type of `num` is nonconcrete.
 """
 function adaptConj(num::T) where {T<:RealOrComplex}
@@ -477,9 +477,9 @@ if they have the same sign. A NaN input always makes this function return `false
 
 # Reproducibility
 Under the assumption that the inputs (e.g., standard numeric types in Julia such as 
-`Float64`) follow the IEEE 754 standard (round to nearest, ties to even; gradual underflow)
-and use Julia's default
-[MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts), the
+`Float64`) follow the IEEE 754 standard (round to nearest, ties to even; gradual underflow) 
+and use Julia's default 
+[MPFR setting](https://docs.julialang.org/en/v1/base/numbers/#BigFloats-and-BigInts), the 
 result of this function is reproducible across hardware platforms for inputs of the same 
 concrete types and stored values.
 
@@ -514,9 +514,9 @@ function checkEqual(num1::BigFloat, num2::Rational{<:Union{BitSInteger, BitUInte
             setprecision(()->ldexp(num1, k), BigFloat, precision(num1))
         end #> Compute `scaled = num1 * 2^k`
 
-        #> Assuming `num1` is within the current MPFR exponent range, a positive
-        #> shift cannot underflow. On overflow, directed rounding can return the
-        #> largest finite magnitude with the sign of `num1`. Check that the exponent
+        #> Assuming `num1` is within the current MPFR exponent range, a positive 
+        #> shift cannot underflow. On overflow, directed rounding can return the 
+        #> largest finite magnitude with the sign of `num1`. Check that the exponent 
         #> increased by `k` even when `scaled` is finite.
         if isinf(scaled) || exponent(scaled) != exponent(num1) + k
             return (iszero∘cmp)(num1, num2)
@@ -547,13 +547,11 @@ checkEqual(num1::Real, num2::Real) = (num1 == num2)
     checkNeg(num1::Union{Complex, Real}, num2::Union{Complex, Real}) -> Bool
 
 Return `true` if the corresponding real and imaginary parts of `num1` and `num2` are 
-(mathematically) additive inverses. If `iszero(num1 + num2)` is achieved
-through fixed-width integer wraparounds, this function still returns `false`. When one 
-input is `Inf`, it only returns `true` when the other one is `-Inf`, and having one input 
-being `NaN` always results in `false`.
+additive inverses. A zero sum caused by fixed-width integer wraparound gives `false`. 
+Infinite components must have opposite signs. A NaN component always gives `false`.
 
 # Reproducibility
-For identical built-in input types and stored values, reproducibility assumes IEEE 754
+For identical built-in input types and stored values, reproducibility assumes IEEE 754 
 arithmetic (round to nearest, ties to even; gradual underflow) and default MPFR settings.
 
 # Examples
@@ -626,12 +624,12 @@ checkNeg(num1::Complex, num2::Real) = checkNeg(num2, num1)
     checkConj(num1::Union{Complex, Real}, num2::Union{Complex, Real}) -> Bool
 
 Return `true` if the real parts of `num1` and `num2` are equal and the imaginary parts are 
-opposites (i.e., additive inverses). Components are compared at their stored
+opposites (i.e., additive inverses). Components are compared at their stored 
 precisions without a tolerance. Signed zeros are treated as equal, and a NaN component 
 always leads to `false`.
 
 # Reproducibility
-For identical built-in input types and stored values, reproducibility assumes IEEE 754
+For identical built-in input types and stored values, reproducibility assumes IEEE 754 
 arithmetic (round to nearest, ties to even; gradual underflow) and default MPFR settings.
 
 # Examples
@@ -710,8 +708,8 @@ neumaierAdd(total::C, val::C, residue::C=zero(C)) where {C<:RealOrComplex} =
 
 
 #> Conclude a Neumaier summation by combining the accumulated residue with the naive sum. 
-#> A zero residue leaves a signed zero intact. A nonfinite residue is discarded so an
-#> overflow of the naive sum retains its sign. For instance,
+#> A zero residue leaves a signed zero intact. A nonfinite residue is discarded so an 
+#> overflow of the naive sum retains its sign. For instance, 
 #> `neumaierSum([1e308, 1e308]) == 1e308 + 1e308 == Inf`. Finally, if the result is NaN, it 
 #> is canonicalized.
 function finishNeumaierSum(naiveSum::T, sumResidue::T) where {T<:AbstractFloat}
@@ -780,11 +778,11 @@ neumaierSum(T, arr)
 
 Return the absolute value (i.e., magnitude) of `c`. For a real `c`, the result type is 
 `float(typeof(c))`. For complex `c = x + y*im`, the result type is 
-`promote_type(float( typeof(x) ), float( typeof(y) ))`. When the result type is `BigFloat`,
+`promote_type(float( typeof(x) ), float( typeof(y) ))`. When the result type is `BigFloat`, 
 each rational input component is rounded once from its exact value at the working precision.
 
-For fixed-width floating-point components, this function uses an
-[unfused error-mitigated method](https://doi.org/10.48550/arXiv.1904.09481). For a
+For fixed-width floating-point components, this function uses an 
+[unfused error-mitigated method](https://doi.org/10.48550/arXiv.1904.09481). For a 
 `BigFloat` result, each component is rounded to the working precision of `BigFloat` before 
 computing the magnitude at that precision. For standard numeric types with identical stored 
 values that follow the IEEE 754 standard (round to nearest, ties to even; gradual 
@@ -792,7 +790,7 @@ underflow) and use the same MPFR settings, the result is bitwise reproducible ac
 platforms except for NaNs.
 
 When `allowNaN=true`, NaN inputs propagate to the result unless another component is 
-infinite (verified by `isinf`), in which case positive infinity is returned.
+infinite (verified by `isinf`), in which case positive infinity is returned. 
 When `allowNaN=false`, any NaN component raises an `ArgumentError`.
 
 !!! info "Rounding of the result"
@@ -887,16 +885,16 @@ function correctHypotError(x::T, y::T, h::T=directEvalHypotenuse(x, y)
     h - ifelse(h <= 2y, correction1, correction2) / (2h)
 end
 
-#> Thread safety for `BigFloat` assumes that the global working precision and rounding mode
-#> remain unchanged during computations that rely on them. For concurrent computations
+#> Thread safety for `BigFloat` assumes that the global working precision and rounding mode 
+#> remain unchanged during computations that rely on them. For concurrent computations 
 #> requiring different settings, the user should use the dynamically scoped `do`-block 
 #> forms of `setprecision` and `setrounding` (Julia 1.13+).
 function evalMagnitude(c::AbstractFloat, allowNaN::Bool=true)
     !allowNaN && isnan(c) && throw(ArgumentError("`c=$c` cannot be NaN."))
     if c isa BigFloat
         if signbit(c)
-            #> Negation rounds `c` to the working precision of `BigFloat`. Extra rounding
-            #> before negation is needed only when reducing precision under a `mode`
+            #> Negation rounds `c` to the working precision of `BigFloat`. Extra rounding 
+            #> before negation is needed only when reducing precision under a `mode` 
             #> that changes direction on negation.
             mode = rounding(BigFloat)
             if mode === RoundUp || mode === RoundDown
@@ -922,12 +920,12 @@ evalMagnitude(accurateConvert(AbstractFloat, c), allowNaN)
     extendType(::Type{C}, ::Type{Complex{T}}) where {C<:SignedReal, T<:SignedReal} -> 
     Type
 
-Return `promote_type(C, T)` if both types are floating-point or both are exact, and
-`T` otherwise. For a complex input type, apply this rule to the component type and
+Return `promote_type(C, T)` if both types are floating-point or both are exact, and 
+`T` otherwise. For a complex input type, apply this rule to the component type and 
 return the corresponding complex type. Both `C` and `T` must be concrete.
 
-For built-in signed integer and rational types (including `BigInt` and
-`Rational{BigInt}`) and fixed-width floating-point types (`Float16`, `Float32`,
+For built-in signed integer and rational types (including `BigInt` and 
+`Rational{BigInt}`) and fixed-width floating-point types (`Float16`, `Float32`, 
 and `Float64`), the returned type can losslessly represent every finite value of `T`. Using 
 the returned `BigFloat` to convert values may round them at the working precision.
 

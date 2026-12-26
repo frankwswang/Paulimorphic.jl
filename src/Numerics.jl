@@ -125,11 +125,11 @@ function accurateApply(op::F, lObj::T, rObj::S
         op(lObj, rObj)
     end
 end
-#> Use `BigInt` to keep integer operands exact until MPFR rounds the arithmetic result. 
-#> With the default exponent range, `BigFloat(257; precision=8)` rounds to 256. 
-#> Even 256 bits of precision cannot prevent overflow when MPFR's maximum exponent 
-#> (`emax`) is too small. The following example shows that by using `BigInt`, one can still 
-#> obtain correct result for `-255 + 257` (assumes default rounding).
+#> Use `BigInt` to keep integer operands exact until MPFR rounds the arithmetic result.
+#> With the default exponent range and rounding mode, `BigFloat(257; precision=8)` 
+#> rounds to 256. Even 256 bits of precision cannot prevent overflow when MPFR's 
+#> maximum exponent (`emax`) is too small. In this example with default rounding, 
+#> keeping 257 as a `BigInt` gives the exact sum of 2.
 #>> let M = Base.MPFR, old = M.get_emax()
 #>>     try
 #>>         M.set_emax!(8) #> Finite BigFloat magnitudes must now be below 2^8
@@ -167,15 +167,13 @@ accurateApply(*, rObj, lObj)
 """
     genComplex(::Val{B}, x::T1, y::T2) where {B, T1<:Real, T2<:Real} -> Complex
 
-Construct a `Complex{T}` with real component `x` and imaginary component `y`; the component 
-type `T` (and its precession level) is configured by `B::Bool`.
+Construct a `Complex{T}` with real component `x` and imaginary component `y`.
 
-With `B=true`, this function uses the component type given by `promote_type(T1, T2)`. When 
-this type is `BigFloat`, each existing `BigFloat` component retains its stored precision 
-and each integer or rational component is rounded once from its exact value to the working
-precision.
+With `B=true`, the component type is `T = promote_type(T1, T2)`. When `T` is `BigFloat`, 
+each existing `BigFloat` component retains its stored precision and each integer or 
+rational component is rounded once from its exact value to the working precision.
 
-With `Val(false)`, this function returns `Complex{Union{T1, T2}}(x, y)` to preserve both 
+With `B=false`, this function returns `Complex{Union{T1, T2}}(x, y)` to preserve both 
 component types.
 
 # Examples
@@ -509,15 +507,15 @@ function checkEqual(num1::BigFloat, num2::Rational{<:Union{BitSInteger, BitUInte
             setprecision(()->ldexp(num1, k), BigFloat, precision(num1))
         end #> Compute `scaled = num1 * 2^k`
 
-        #> Assuming `num1` is within the current MPFR exponent range, a positive 
-        #> shift cannot underflow. Directed rounding can saturate at a finite limit 
-        #> (i.e., the largest finite value of the numeric type), so check that the exponent 
-        #> increased by k even when `scaled` is finite.
+        #> Assuming `num1` is within the current MPFR exponent range, a positive
+        #> shift cannot underflow. On overflow, directed rounding can return the
+        #> largest finite magnitude with the sign of `num1`. Check that the exponent
+        #> increased by `k` even when `scaled` is finite.
         if isinf(scaled) || exponent(scaled) != exponent(num1) + k
             return (iszero∘cmp)(num1, num2)
         end
 
-        scaled == n #> Generic fallback
+        scaled == n
     else
         false
     end

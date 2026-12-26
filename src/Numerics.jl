@@ -2,7 +2,7 @@ public extendType, evalMagnitude
 
 """
     toBitIntData(::Type{T}, val::Integer, objName::Symbol=:val, 
-                 accessorName::Union{Missing, Symbol}=missing 
+                 accessorName::Union{Missing, Symbol}=missing
                  ) where {T<:$BitSInteger} -> 
     T
 
@@ -30,7 +30,7 @@ toBitIntData(val::Integer, objName::Symbol=:val,
 toBitIntData(Int, val, objName, accessorName)
 
 """
-    toBitIntData(::Type{T}, rng::UnitRange{<:Integer}, objName::Symbol=:rng 
+    toBitIntData(::Type{T}, rng::UnitRange{<:Integer}, objName::Symbol=:rng
                  ) where {T<:$BitSInteger} -> 
     UnitRange{T}
 

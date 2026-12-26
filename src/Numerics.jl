@@ -462,6 +462,8 @@ function checkEqual(num1::BigFloat, num2::Rational{<:Union{BitSInteger, BitUInte
     iszero(d) && (return ( isinf(num1) && signbit(num1) == signbit(n) ))
 
     if ispow2(d) #> Exploit the binary representation of a finite floating-point number
+        #> A reduced fraction with denominator greater than one is finite and nonzero
+        (iszero(num1) || !isfinite(num1)) && (return false)
         k = (UInt8∘trailing_zeros)(d) #> `2^k == d` where `1 <= k <= 127`
 
         scaled = if precision(num1) <= precision(BigFloat)
@@ -470,9 +472,12 @@ function checkEqual(num1::BigFloat, num2::Rational{<:Union{BitSInteger, BitUInte
             setprecision(()->ldexp(num1, k), BigFloat, precision(num1))
         end #> Compute `scaled = num1 * 2^k`
 
-        #> With a restricted MPFR exponent range, `x` can fit even if `x * 2^k`
-        #> overflows, so compare the original input exactly
-        isinf(scaled) && isfinite(num1) && (return (iszero∘cmp)(num1, num2))
+        #> Since `num1` is finite, nonzero and within the current exponent range, scaling 
+        #> it by 2^k cannot underflow. Directed rounding can still turn overflow into 
+        #> finite saturation (i.e., yield the largest finite magnitude instead of infinity).
+        if isinf(scaled) || exponent(scaled) != exponent(num1) + k
+            return (iszero∘cmp)(num1, num2)
+        end
 
         scaled == n #> Generic fallback
     else

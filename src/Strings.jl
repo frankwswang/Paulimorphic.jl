@@ -1188,8 +1188,9 @@ end
 
 Absorb each phase in `strs` into the corresponding coefficient in `storage` and reset the 
 phase to `PhaseFactor(0)`. `storage` must have the same length as `strs`, and the entries 
-of `storage` must be independently writable. Each `BigFloat` component retains its stored 
-precision.
+of `storage` must be independently writable. A `SubArray` with repeated indices in an 
+index array returned by `parentindices` raises an `ArgumentError` before either input 
+changes. Each `BigFloat` component retains its stored precision.
 
 When `deferPhaseReset=true` (by default), phases are reset after all coefficients have been 
 updated. If several entries in `strs` refer to the same `PauliStr`, each coefficient 
@@ -1197,12 +1198,21 @@ absorbs the original phase of the corresponding `PauliStr` entry. If an exact co
 overflows, neither vector input is mutated. When `deferPhaseReset=false`, each phase is 
 reset immediately after the corresponding coefficient is updated. Only the first occurrence 
 of a shared `PauliStr` supplies its original phase. If an exact coefficient overflows, 
-only earlier updates are retained and the rest entires of both inputs are left untouched.
+only earlier updates are retained and the remaining entries are left untouched.
 """
 function absorbPhases!(strs::AbstractVector{PauliStr}, storage::AbstractVector{C},
                        deferPhaseReset::Bool=true) where {C<:Complex{<:SignedReal}}
     if length(strs) != length(storage)
         throw(ArgumentError("`strs` and `storage` should have the same length."))
+    end
+
+    #> Two writes to one slot would invalidate the overflow check on its original value
+    if storage isa SubArray
+        for idx in parentindices(storage)
+            if idx isa AbstractArray && !checkUniqueIndices(idx)
+                throw(ArgumentError("`storage` must have independently writable entries."))
+            end
+        end
     end
 
     if deferPhaseReset

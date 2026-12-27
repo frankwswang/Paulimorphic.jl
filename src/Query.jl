@@ -142,3 +142,19 @@ function checkConcreteType(::Type{T}, typeName::Symbol=:T;
     end
     isConcrete
 end
+
+
+function checkUniqueIndices(indices::AbstractVector{Int})
+    indices isa AbstractRange && (return allunique(indices))
+    mask = zero(UInt128)
+    width = count_zeros(mask)
+    for i in indices
+        1 <= i <= width || (return allunique(indices))
+        bit = one(mask) << (i-1)
+        iszero(mask & bit) || (return false)
+        mask |= bit
+    end
+    true
+end
+
+checkUniqueIndices(indices::AbstractArray{<:Integer}) = allunique(indices)

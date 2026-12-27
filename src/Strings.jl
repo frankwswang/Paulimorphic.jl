@@ -1188,9 +1188,9 @@ end
 
 Absorb each phase in `strs` into the corresponding coefficient in `storage` and reset the 
 phase to `PhaseFactor(0)`. `storage` must have the same length as `strs`, and the entries 
-of `storage` must be independently writable. A `SubArray` with repeated indices in an 
-index array returned by `parentindices` raises an `ArgumentError` before either input 
-changes. Each `BigFloat` component retains its stored precision.
+of `storage` must be independently writable. A `SubArray` that references same parent-array 
+entries repeatedly raises an `ArgumentError` before either input changes. Each `BigFloat` 
+component retains its stored precision.
 
 When `deferPhaseReset=true` (by default), phases are reset after all coefficients have been 
 updated. If several entries in `strs` refer to the same `PauliStr`, each coefficient 
@@ -1642,7 +1642,7 @@ coefficient `c` is kept when
     $(evalMagnitude|>repr)(c) >  threshold    # `inclusive == false`
     $(evalMagnitude|>repr)(c) >= threshold    # `inclusive == true`
 
-The argument `tolerance` must be non-negative. By default (`relative=false`),
+A negative or NaN `tolerance` raises a `DomainError`. By default (`relative=false`), 
 `threshold` is `tolerance` itself, with its original type and value.
 
 When `relative=true`, `h` is nonempty, and `tolerance` is nonzero, let
@@ -1672,7 +1672,7 @@ by `h.str`.
 function curtail(h::PauliSum{T}, tolerance::Real=(T<:AbstractFloat ? 8eps(T) : zero(T)); 
                  relative::Bool=false, inclusive::Bool=false, checkForm::Bool=true
                  ) where {T<:SignedReal}
-    tolerance < 0 && throw(DomainError(tolerance, "`tolerance` must be non-negative."))
+    tolerance >= 0 || throw(DomainError(tolerance, "`tolerance` must be non-negative."))
     checkPauliOpForm(h, checkForm)
 
     coeffs = h.coeff

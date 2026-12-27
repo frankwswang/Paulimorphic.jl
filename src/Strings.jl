@@ -49,6 +49,11 @@ construction.
   four overall phase coefficients.
 - `.n::Int`: the number of sites (i.e., the "site count") the string explicitly acts on. 
 
+# Equality
+The operator `==` compares two `PauliStr` and equate them only when all of their respective 
+properties are equal (verified by `isequal`). `isequal(::PauliStr, ::PauliStr)` falls back 
+to calling this `==` method.
+
 !!! info
     Any binary operation that combines two `PauliStr` explicitly acting on different 
     numbers of sites (e.g., [`$(mul|>repr)`](@ref), [`checkCommute`](@ref)) follows the 
@@ -563,6 +568,11 @@ values of integer ``k`` (``k \\geq 1``).
 - `.coeff::Memory{Complex{T}}`: the coefficients associated with the Pauli strings, with 
   `length(.coeff) == length(.str)`.
 
+# Equality
+The operator `==` compares two `PauliSum` by stored strings (`.str`) and the corresponding 
+coefficients (`.str`) values in order. For dictionary keys, `isequal` can be used to 
+additionally distinguishes signed zeros and treats corresponding NaNs as equal.
+
 !!! info
     For any binary operation that combines two `PauliSum` (or one `PauliStr` and one 
     `PauliSum`) explicitly acting on different numbers of sites, if algebraically it can 
@@ -831,9 +841,38 @@ function Base.hash(pSum::PauliSum, hashCode::UInt)
     hash(pSum.coeff, code)
 end
 
-function Base.:(==)(pSum1::PauliSum, pSum2::PauliSum)
-    (pSum1.coeff == pSum2.coeff) && (pSum1.str == pSum2.str)
+#> Compare coefficients first. For matching types, retain the native buffer comparison.
+#> For mixed types, `BigFloat == Rational` can round at the current working precision.
+function Base.:(==)(s1::PauliSum{T}, s2::PauliSum{S}) where {T<:SignedReal, S<:SignedReal}
+    T === S && (return (s1.coeff == s2.coeff && s1.str == s2.str))
+    countStrings(s1) == countStrings(s2) || (return false)
+
+    for (x, y) in zip(s1.coeff, s2.coeff)
+        checkEqual(real(x), real(y)) && checkEqual(imag(x), imag(y)) || (return false)
+    end
+
+    s1.str == s2.str
 end
+
+function Base.isequal(s1::PauliSum{T}, s2::PauliSum{S}) where {T<:SignedReal, S<:SignedReal}
+    T === S && (return isequal(s1.coeff, s2.coeff) && s1.str == s2.str)
+    countStrings(s1) == countStrings(s2) || (return false)
+
+    function isSame(x, y)
+        if isnan(x)
+            isnan(y)
+        else
+            checkEqual(x, y) && (!iszero(x) || ( signbit(x) == signbit(y) ))
+        end
+    end
+
+    for (x, y) in zip(s1.coeff, s2.coeff)
+        isSame(real(x), real(y)) && isSame(imag(x), imag(y)) || (return false)
+    end
+
+    s1.str == s2.str
+end
+
 
 #> Internal method for constructing `PauliSum` from `PauliTermDict`
 function combinePauliTerms!(termDict::PauliTermDict{T}) where {T<:SignedReal}

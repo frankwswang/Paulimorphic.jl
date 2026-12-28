@@ -548,12 +548,14 @@ Multiply a `PauliStr` by a real or complex scalar `coeff`, returning the product
 general scalar coefficient may not be stored within a `PauliStr`, so the result is always 
 promoted to a [`PauliSum`](@ref). If `simplification=true`, the same simplification 
 procedure used by the `PauliSum` constructor (when the same-named argument is set to 
-`true`) is applied to the result. The result does not reference any data in `str`.
+`true`) is applied to the result. The phase of `str` is absorbed at the precision of 
+`$(extendType|>repr)(T, Complex{T1})` before conversion to `Complex{T}` when `T` is given. 
+The result does not reference any data in `str`.
 """
 function mul(::Type{T}, str::PauliStr, coeff::SRealOrComplex, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
-    PauliSum([str], accurateConvert(Complex{T}, coeff), simplification)
+    PauliSum(T, [str], coeff, simplification)
 end
 
 mul(str::PauliStr, coeff::C, simplification::Bool=true) where {C<:SRealOrComplex} = 
@@ -582,19 +584,23 @@ is multiplied by `s` on the matching side while the coefficients are carried ove
 `simplification=true`, the same simplification procedure used by the `PauliSum` constructor 
 (when the same-named argument is set to `true`) is applied to the result. The result does 
 not reference any data in either `s` or `h`.
+
+When `T` is specified, phases are absorbed and equal strings are merged at the precision 
+of `$(extendType|>repr)(T, Complex{T1})`, where `T1` is the core type of `h`. The resulting 
+coefficients are then converted to `Complex{T}`.
 """
 function mul(::Type{T}, s::PauliStr, h::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     newStrs = map(ele->mul(s, ele), h.str)
-    PauliSum(newStrs, accurateConvert(Memory{Complex{T}}, h.coeff), simplification)
+    PauliSum(T, newStrs, h.coeff, simplification)
 end
 
 function mul(::Type{T}, h::PauliSum, s::PauliStr, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     newStrs = map(ele->mul(ele, s), h.str)
-    PauliSum(newStrs, accurateConvert(Memory{Complex{T}}, h.coeff), simplification)
+    PauliSum(T, newStrs, h.coeff, simplification)
 end
 
 mul(s::PauliStr, h::PauliSum{T}, simplification::Bool=true
@@ -622,9 +628,12 @@ either `h1` or `h2`.
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, each intermediate coefficient product is evaluated at the precision level 
-    of `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))` (following the 
-    overflow checking policy of `PauliSum`) and then converted to `Complex{T}`.
+    `PauliSum`, coefficient multiplication, phase absorption and term merging use the precision 
+    of `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`, following the 
+    overflow checking policy of `PauliSum`. Only the resulting coefficients are converted 
+    to `Complex{T}`. 
+    When multiplying at `BigFloat` precision, integer factors enter the multiplication 
+    exactly, even when the working precision cannot represent them.
 """
 function mul(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
@@ -636,22 +645,35 @@ function mul(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
     tempC = extendType(T, complex( promoteCoreType(h1, h2) ))
 
     nProduct = adaptMul(m, n) #> Ensure `nProduct` is representable
-    cs = Memory{Complex{T}}(undef, nProduct)
+    iszero(nProduct) && (return PauliSum(T))
+    cs = Memory{tempC}(undef, nProduct)
     ss = Memory{PauliStr}(undef, nProduct)
     k = 0
-    @inbounds for j in 1:n, i in 1:m
-        k += 1
-        a = accurateConvert(tempC, cL[begin+i-1])
-        b = accurateConvert(tempC, cR[begin+j-1])
-        cs[begin+k-1] = accurateConvert(Complex{T}, adaptMul(a, b))
-        ss[begin+k-1] = mul(sL[begin+i-1], sR[begin+j-1]) #> Phase folded into `.phase`
+    @inbounds for j in 1:n
+        b = convertFactor(tempC, cR[begin+j-1])
+        for i in 1:m
+            k += 1
+            a = convertFactor(tempC, cL[begin+i-1])
+            cs[begin+k-1] = adaptMul(a, b)
+            ss[begin+k-1] = mul(sL[begin+i-1], sR[begin+j-1])
+        end
     end
 
-    PauliSum(ss, cs, simplification)
+    PauliSum(T, ss, cs, simplification)
 end
 
 mul(h1::PauliSum, h2::PauliSum, simplification::Bool=true) = 
 mul(promoteCoreType(h1, h2), h1, h2, simplification)
+
+#> Test whether each stored coefficient is already attached to its final string.
+#> Clearing surplus bits during construction can otherwise create duplicates.
+function isSanitizedCanonical(h::PauliSum)
+    isCanonical(h) || (return false)
+    isempty(h.str) && (return true)
+    r = countSites(first(h.str)) % (8 * sizeof(UInt))
+    iszero(r) || all(s -> iszero((s.x[end] | s.z[end]) >> r), h.str)
+end
+
 
 """
     mul(::Type{T}, h::PauliSum{T1}, coeff::Union{T2, Complex{T2}}, simplification::Bool=true
@@ -674,25 +696,47 @@ multiplication, scaling `h` by zero returns an empty `PauliSum` when
 `simplification=true` and a `PauliSum` retaining each distinct string with a zero 
 coefficient when `simplification=false`. If any coefficient of `h` is nonfinite after 
 conversion, scaling `h` by zero can produce a `NaN` coefficient. The returned `PauliSum` 
-retains any such coefficient regardless of the value of `simplification`.
-For in-place scaling without type promotion, see [`scale!`](@ref).
+retains any such coefficient regardless of the value of `simplification`. 
+When both the input and output core types are signed integers, a finite `Float16`, 
+`Float32` or `Float64` multiplier (real or complex) is applied exactly. A fractional 
+coefficient after merging raises an `InexactError`. For in-place scaling, see 
+[`scale!`](@ref).
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, each intermediate coefficient product is evaluated at the precision level 
-    of `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))` (following the 
-    overflow checking policy of `PauliSum`) and then converted to `Complex{T}`.
+    `PauliSum`, the exact scaling rule above takes precedence. Otherwise, coefficient 
+    multiplication, phase absorption and term merging use the precision of 
+    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`, following the 
+    overflow checking policy of `PauliSum`. Only the resulting coefficients are converted 
+    to `Complex{T}`. 
+    When multiplying at `BigFloat` precision, integer factors enter the multiplication 
+    exactly, even when the working precision cannot represent them.
 """
 function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
-    tempC = extendType(T, complex( promoteCoreType(h, coeff) ))
-    #> Ensure a real `coeff` only scales the real components of `h.coeff`
-    tempCoeff = accurateConvert(coeff isa Real ? real(tempC) : tempC, coeff)
-    coeffs = map(h.coeff) do x
-        accurateConvert(Complex{T}, adaptMul(accurateConvert(tempC, x), tempCoeff))
+    S = real(eltype(h.coeff))
+    if T <: Signed && S <: Signed && real(typeof(coeff)) <: IEEE754Float && isfinite(coeff)
+        m, k = computeDyadicParts(coeff)
+        #> Exact scaling commutes with phase absorption and term merging. A fractional 
+        #> product can become integral when combined with another term.
+        product = genDyadicMultiplier(T, m, k)
+        if isSanitizedCanonical(h)
+            return PauliSum(product, T, h, simplification)
+        end
+        merged = PauliSum(BigInt, map(PauliStr, h.str), h.coeff, false)
+        return PauliSum(product, T, merged, simplification)
     end
-    PauliSum(h.str, coeffs, simplification)
+    tempC = extendType(T, complex( promoteCoreType(h, coeff) ))
+    #> A real multiplier scales both components independently, even for infinities
+    tempCoeff = convertFactor(coeff isa Real ? real(tempC) : tempC, coeff)
+    scale(x) = adaptMul(convertFactor(tempC, x), tempCoeff)
+    #> A mapped constructor converts each value before merging. Defer narrowing 
+    #> when phases or duplicate strings may still change the result.
+    if tempC === Complex{T} || isSanitizedCanonical(h)
+        return PauliSum(scale, T, h, simplification)
+    end
+    PauliSum(T, map(PauliStr, h.str), map(scale, h.coeff), simplification)
 end
 
 mul(h::PauliSum, coeff::SRealOrComplex, simplification::Bool=true) = 
@@ -714,15 +758,20 @@ Multiply `h` by a phase `phase`, returning a new `PauliSum` in the canonical for
 `simplification=true`, the same simplification procedure used by the `PauliSum` constructor 
 (when the same-named argument is set to `true`) is applied to the result. The result does 
 not reference any data in `h`.
+
+When `T` is specified, phase multiplication and merging use the precision of 
+`$(extendType|>repr)(T, Complex{T1})`, where `T1` is the core type of `h`. The resulting 
+coefficients are then converted to `Complex{T}`.
 """
 function mul(::Type{T}, h::PauliSum{T1}, phase::PhaseFactor, simplification::Bool=true
              ) where {T<:SignedReal, T1<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     tempC = extendType(T, Complex{T1})
-    coeffs = map(h.coeff) do c
-        accurateConvert(Complex{T}, applyPhase(accurateConvert(tempC, c), phase))
+    rotate(c) = applyPhase(accurateConvert(tempC, c), phase)
+    if tempC === Complex{T} || isSanitizedCanonical(h)
+        return PauliSum(rotate, T, h, simplification)
     end
-    PauliSum(h.str, coeffs, simplification)
+    PauliSum(T, map(PauliStr, h.str), map(rotate, h.coeff), simplification)
 end
 
 mul(h::PauliSum{T}, phase::PhaseFactor, simplification::Bool=true) where {T<:SignedReal} = 
@@ -745,6 +794,14 @@ function scale!(s::PauliStr, p::PhaseFactor)
     s
 end
 
+#> Validate all exact results, including conversion to storage, before the first write.
+function mapCoeffs!(f::F, h::PauliSum{T}) where {F, T<:SignedReal}
+    T <: AbstractFloat || foreach(x -> Complex{T}(f(x)), h.coeff)
+    map!(f, h.coeff)
+    h
+end
+
+
 """
     scale!(h::PauliSum{T}, p::PhaseFactor) where {T<:SignedReal} -> PauliSum{T}
 
@@ -764,29 +821,56 @@ function scale!(h::PauliSum{T}, p::PhaseFactor) where {T<:SignedReal}
         x -> applyPhase(x, negImg)
     end
 
-    T <: AbstractFloat || foreach(rotate, h.coeff) #> Overflow checking
-    map!(rotate, h.coeff)
-    h
+    mapCoeffs!(rotate, h)
 end
 
 """
+    scale!(h::PauliSum, c::Signed) -> PauliSum
+
     scale!(h::PauliSum, c::Union{T, Complex{T}}) where {T<:SignedReal} -> PauliSum
 
 Multiply `h` in place by a coefficient `c`, returning the mutated `h`. `h.coeff` is scaled 
 in place, thus each product `h.coeff[i] * c` must be able to be converted to 
 `eltype(h.coeff)`. For exact coefficient types (e.g., `Int`), every product is verified 
 (via the same overflow checking policy used by the constructor of `PauliSum`) before `h` is 
-mutated. `h` stays in the canonical form, whereas a product that is exactly zero is 
-retained, so `h` may no longer be in the simplified form. To obtain a `PauliSum` without 
-zero-coefficient terms, rebuild the mutated `h` via `PauliSum(h, true)`.
+mutated. For signed integer storage, a finite `Float16`, `Float32` or `Float64` 
+multiplier (real or complex) is applied exactly. A fractional product raises an 
+`InexactError`. Scaling preserves the stored strings and retains zero coefficients. 
+If `h` is in the canonical form, it stays in that form but may no longer be in the 
+simplified form. To remove zero-coefficient terms, rebuild the mutated `h` via 
+`PauliSum(h, true)`.
 """
+function scale!(h::PauliSum, c::Signed)
+    factor = eltype(h.coeff) === Complex{BigFloat} ? convertFactor(BigFloat, c) : c
+    mapCoeffs!(z -> adaptMul(z, factor), h)
+end
+
 function scale!(h::PauliSum{T}, c::SRealOrComplex) where {T<:SignedReal}
-    coeffs = h.coeff
-    T <: AbstractFloat || foreach(x->Complex{T}(adaptMul(x, c)), coeffs)
-    for i in eachindex(coeffs)
-        coeffs[i] = adaptMul(coeffs[i], c)
+    if T <: Signed && real(typeof(c)) <: IEEE754Float && isfinite(c)
+        m, k = computeDyadicParts(c)
+        if m isa Int64 && T <: BitSInteger && sizeof(T) <= sizeof(m)
+            #> The low k bits must vanish in every component. Check them together, 
+            #> then test both endpoints since real scaling is monotone.
+            lo = hi = bits = zero(T)
+            for z in h.coeff
+                x, y = reim(z)
+                bits |= x | y
+                lo = min(lo, x, y)
+                hi = max(hi, x, y)
+            end
+            if (bits >> k) << k == bits
+                T(widemul(lo >> k, m))
+                T(widemul(hi >> k, m))
+                #> All products now fit in T, so the second pass needs no widening.
+                let a = m
+                    map!(z -> complex((real(z) >> k)*a, (imag(z) >> k)*a), h.coeff)
+                end
+                return h
+            end
+        end
+        return mapCoeffs!(genDyadicMultiplier(T, m, k), h)
     end
-    h
+    mapCoeffs!(z -> adaptMul(z, c), h)
 end
 
 
@@ -1076,6 +1160,31 @@ function evalAntiCom(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=tr
 end
 
 
+#> At a floating-point promotion, preserve each operand's stored precision.
+function formatAdjointOperand(::Type{T}, op::PauliStrOrSum) where {T<:SignedReal}
+    if !(T <: AbstractFloat) || op isa PauliStr
+        return toExactCanonicalForm(T, op, true)
+    end
+    S = real(eltype(op.coeff))
+    S <: AbstractFloat && (return toExactCanonicalForm(op, true))
+    if isCanonical(op)
+        h = any(iszero, op.coeff) ? PauliSum(p->!iszero(p.second), op, false) : op
+        return true => h
+    end
+
+    #> Reject duplicates after padding, before any addition. Widen an exact component 
+    #> if necessary so that absorbing a phase can negate its most negative value.
+    strs = op.str
+    if !allEqualSiteCounts(strs)
+        n = countSites(op)
+        strs = map(s -> PauliStr(s, n), strs)
+    end
+    allUniquePauliBits(strs) || (return false => op)
+    W = S <: Union{BitSInteger, Rational{<:BitSInteger}} ? widen(S) : S
+    true => PauliSum(W, strs, op.coeff)
+end
+
+
 """
     checkAdjoint(op1::PauliStr, op2::PauliStr) -> Bool
 
@@ -1097,9 +1206,9 @@ operators, `op1` and `op2` explicitly acting on different numbers of sites (indi
 [`countSites`](@ref)) are not considered the adjoints of each other.
 
 # Verification of mergeable terms
-The verification is made at the promoted core data type of `op1` and `op2`. When `op1` and 
-`op2` are not identical and either of them has mergeable terms, the function will return 
-`false` if that type is not an exact numeric type (e.g., `AbstractFloat`) to avoid 
+Canonical terms are compared at their stored precisions. The promoted core type determines 
+whether merging is exact. When `op1` and `op2` are distinct and either has mergeable 
+terms, the function returns `false` for a non-exact type (e.g., `AbstractFloat`) to avoid 
 potential false positives resulting from rounding errors during the merging. To have such 
 an operator verified with its terms merged, canonicalize it first (e.g., via 
 `PauliSum(op1)`). For an exact promoted core data type (e.g., `Int` or `Rational{Int}`), 
@@ -1117,10 +1226,9 @@ end
 function checkAdjoint(op1::PauliStrOrSum, op2::PauliStrOrSum)
     op1 === op2 && (return isHermitian(op1))
 
-    #> Both ops are formatted before the check to ensure argument-permutation invariance
     T = promoteCoreType(op1, op2) #> Promoted core data type
-    isCan1, op1Local = toExactCanonicalForm(T, op1, true)
-    isCan2, op2Local = toExactCanonicalForm(T, op2, true)
+    isCan1, op1Local = formatAdjointOperand(T, op1)
+    isCan2, op2Local = formatAdjointOperand(T, op2)
     (isCan1 && isCan2) || (return false)
 
     op1Local.str == op2Local.str || (return false) #> Strings are phase-less
@@ -1150,14 +1258,23 @@ end
 
     h' -> PauliSum
 
-Return the Hermitian adjoint (namely the Hermitian conjugate) of `h`. The result is in the 
-canonical form and does not reference any data in `h`; the coefficients are conjugated 
-following the overflow checking policy of `PauliSum`. If `simplification=true`, the same 
-simplification procedure used by the `PauliSum` constructor (when the same-named argument 
-is set to `true`) is applied to the result; `h'` is equivalent to `toAdjoint(h)`. For an 
-input `h` in the simplified form (e.g., as produced by the constructor of `PauliSum`), the 
-adjoint is an involution: 
+Return the Hermitian adjoint of `h` in the canonical form. The result does not reference 
+any data in `h`. Coefficient conjugation follows the overflow checking policy of 
+[`PauliSum`](@ref). With `simplification=true`, terms with zero coefficients are dropped. 
+The expression `h'` is equivalent to `toAdjoint(h)`.
 
+For a fixed-width signed integer type `S`, conjugation throws an `OverflowError` if 
+`T === S` and a stored imaginary part equals `typemin(S)`, or if `T === Rational{S}` and 
+the numerator of a stored imaginary part equals `typemin(S)`.
+
+# Comparison with the adjoint
+Suppose `h` is in the simplified form and its strings have no surplus bits (see 
+[`sanitize!`](@ref)). If the conjugate of every stored coefficient is representable in 
+`Complex{T}`, `h == h'` is equivalent to [`isHermitian(h)`](@ref `isHermitian`). If, in 
+addition, no coefficient contains a NaN, the adjoint is an involution under `==`, i.e., 
+`(h')' == h`.
+
+# Examples
 ```jldoctest
 julia> h = PauliSum([pauli"XXIXX", pauli"XXIYX"], [1, im]);
 

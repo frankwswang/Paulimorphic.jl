@@ -159,3 +159,14 @@ accurateConvert(float(T), num)
 function accurateConvert(::Type{Memory{T}}, src::Memory) where {T}
     src isa Memory{T} ? src : genMemory(T, src)
 end
+
+
+
+#> An integer operand of a BigFloat product must enter the product exactly. 
+#> Preparing it once also lets repeated products share its BigInt representation.
+function convertFactor(::Type{C}, x::RealOrComplex{S}) where {C<:RealOrComplex, S<:Real}
+    if real(C) === BigFloat && S <: Signed
+        return accurateConvert(C <: Real ? BigInt : Complex{BigInt}, x)
+    end
+    accurateConvert(C, x)
+end

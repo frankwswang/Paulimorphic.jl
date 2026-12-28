@@ -983,7 +983,7 @@ end
 function computeDyadicParts(c::RealOrComplex{<:IEEE754Float})
     function splitComponent(x::IEEE754Float)
         iszero(x) && (return (Int64(0), 0))
-        f, e = (frexp∘Float64)Float64(x)
+        f, e = (frexp∘Float64)(x)
         n = (Int64∘ldexp)(f, precision(Float64))
         t = trailing_zeros(n)
         n >> t, e - precision(Float64) + t

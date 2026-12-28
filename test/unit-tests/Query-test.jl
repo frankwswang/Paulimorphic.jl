@@ -2,6 +2,41 @@ using Test
 using Paulimorphic: MemoryChain, genMemory, updateNeuAccumulator!, NeuAccumulator
 
 @testset "Query.jl" begin
+    @testset "Rational conversion with restricted exponents" begin
+        M = Base.MPFR
+        old = M.get_emax()
+        try
+            M.set_emax!(8)
+            setprecision(BigFloat, 8) do
+                for mode in (RoundNearest, RoundUp, RoundDown, RoundToZero,
+                             RoundFromZero)
+                    setrounding(BigFloat, mode) do
+                        up = mode in (RoundUp, RoundFromZero)
+                        down = mode in (RoundDown, RoundFromZero)
+                        #> Test a midpoint, a value just below it and a large numerator
+                        n = big(1) << 300
+                        for q in (257//256, big(258)//257, n//(n+1))
+                            a = only(genMemory(BigFloat, q))
+                            b = only(genMemory(BigFloat, -q))
+                            if q > 1
+                                @test a == (up ? nextfloat(one(a)) : one(a))
+                                @test b == (down ? -nextfloat(one(a)) : -one(a))
+                            else
+                                @test a == (mode in (RoundDown, RoundToZero) ?
+                                            prevfloat(one(a)) : one(a))
+                            end
+                        end
+                    end
+                end
+            end
+            M.set_emax!(0)
+            @test only(genMemory(BigFloat, 1//0)) == Inf
+            @test only(genMemory(BigFloat, -1//0)) == -Inf
+        finally
+            M.set_emax!(old)
+        end
+    end
+
     @testset "MemoryChain" begin
         m1 = genMemory([1, 2, 3])
         m2 = genMemory([4.0, 5.0])

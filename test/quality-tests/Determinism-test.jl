@@ -17,6 +17,19 @@ using Paulimorphic: adaptAdd, adaptMul, finishNeumaierSum, neumaierSum
 
 @testset "Determinism Test" begin
 
+@testset "isHermitian storage order" begin
+    h = PauliSum(Float64, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
+    fill!(h.str, pauli"X")
+    for x in (0.0, eps(2.0^-54))
+        c = (1.0im, 2.0^-54 * im, -1.0im, complex(0, x - 2.0^-54))
+        for i in 1:4, j in 1:4, k in 1:4
+            (i == j || j == k || k == i) && continue
+            h.coeff .= (c[i], c[j], c[k], c[10-i-j-k])
+            @test isHermitian(h) == iszero(x)
+        end
+    end
+end
+
 @testset "adaptAdd and adaptMul reproducibility" begin
     #> Built-in IEEE scalars and their complex pairs are isbits values. `===`
     #> checks the type and exact encoding, including each component's NaN bits.
@@ -127,6 +140,11 @@ end
         @test finishNeumaierSum(n, z) === q
         @test finishNeumaierSum(complex(-z, n), complex(z, n)) === complex(-z, q)
         @test neumaierSum([T(Inf), -T(Inf)]) === q
+
+        #> An identity phase still returns a new sum with canonical NaN components.
+        raw = PauliSum([pauli"X"], one(T))
+        raw.coeff[begin] = complex(n, -z)
+        @test only((raw * PhaseFactor(0)).coeff) === complex(q, -z)
         for vals in ([q, n], [n, q], [n])
             h = PauliSum(fill(pauli"X", length(vals)), vals)
             c = only(h.coeff)

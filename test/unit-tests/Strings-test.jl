@@ -304,6 +304,44 @@ end
     @test_throws DomainError indexSite(PauliStr(0), 1)
 end
 
+@testset "PauliSum with a coefficient map" begin
+    h = PauliSum([pauli"I", pauli"X"], [1 + 2im, 3])
+    seen = Complex{Int}[]
+    mapped = PauliSum(Float32, h) do c
+        push!(seen, c)
+        isreal(c) ? 0.5 : 2im
+    end
+    @test seen == h.coeff
+    @test mapped isa PauliSum{Float32}
+    @test mapped.coeff == ComplexF32[2im, 0.5]
+    @test all(s !== t && s.x !== t.x && s.z !== t.z for (s, t) in zip(mapped.str, h.str))
+    @test PauliSum(real, Float32, h) == PauliSum([pauli"I", pauli"X"], Float32[1, 3])
+    @test PauliSum(imag, Int, h) == PauliSum([pauli"I"], 2)
+    @test PauliSum(imag, Int, h, false).coeff == Complex{Int}[2, 0]
+    @test PauliSum(error, Float64, PauliSum(Int)) isa PauliSum{Float64}
+    @test_throws ArgumentError PauliSum(error, Signed, h)
+
+    #> The stored coefficient reaches f before the string's phase is absorbed.
+    h.str[begin].phase = posImg
+    before = deepcopy(h)
+    r = PauliSum(conj, Int, h)
+    @test r == PauliSum([pauli"I", pauli"X"], [2 + im, 3])
+    @test h == before && h.str[begin].phase == posImg
+
+    #> Each return value must be representable even if merging would make it fit.
+    raw = PauliSum([pauli"I", pauli"X"], 0.5)
+    raw.str[begin] = pauli"X"
+    @test PauliSum(Int, raw) == PauliSum([pauli"X"], 1)
+    @test_throws InexactError PauliSum(identity, Int, raw)
+    @test PauliSum(identity, Float32, raw) == PauliSum([pauli"X"], 1.0f0)
+    @test_throws OverflowError PauliSum(_ -> 64, Int8, raw)
+    @test raw.coeff == ComplexF64[0.5, 0.5]
+
+    tiny = PauliSum([pauli"I", pauli"X"], [2.0^-151, 1.0])
+    @test PauliSum(identity, Float32, tiny) == PauliSum([pauli"X"], 1.0f0)
+    @test PauliSum(identity, Float32, tiny, false).coeff == ComplexF32[0, 1]
+end
+
 @testset "PauliSum" begin
     h = PauliSum([pauli"X", PauliStr([symZ], posImg)], [1e-50, 2.0])
     r = PauliSum(Float32, h)
@@ -657,7 +695,62 @@ end
           PauliSum([pauli"X", pauli"Z"], [-Int128(typemin(Int)), Int128(1)])
 end
 
+@testset "Stored coefficient equality" begin
+    setprecision(BigFloat, 8) do
+        a = PauliSum([pauli"X"], BigFloat(1025; precision=64))
+        b = PauliSum([pauli"X"], 1025//1)
+        c = PauliSum([pauli"X"], 1024//1)
+        @test a == b && b == a && a != c && c != a
+        @test isequal(a, b) && !isequal(a, c)
+        @test haskey(Dict(a => 1), b)
+    end
+    a = PauliSum([pauli"X"], complex(1.0, 0.0))
+    b = PauliSum([pauli"X"], complex(1.0, -0.0))
+    @test a == b && !isequal(a, b)
+    @test length(Dict(a => 1, b => 2)) == 2
+    h = PauliSum([pauli"X"], NaN)
+    @test h != h && isequal(h, PauliSum(h))
+    @test haskey(Dict(h => 1), PauliSum(h))
+    @test !isHermitian(h)
+    u = PauliSum([pauli"Z"], complex(0.0, NaN))
+    first(u.str).phase = posImg
+    @test !isHermitian(u)
+    @test !isHermitian(PauliSum([pauli"Z", pauli"X"], [1.0, NaN]))
+    @test a != PauliSum(Float32) && !isequal(a, PauliSum(Float32))
+end
+
+@testset "Hermiticity with real string phases" begin
+    for T in (Float16, Float32, Float64)
+        @test isHermitian(PauliSum(T))
+        h = PauliSum([pauli"I", pauli"X"], T[1, Inf])
+        h.str[end].phase = negRea
+        @test isHermitian(h)
+        h.coeff[end] = complex(T(NaN), zero(T))
+        @test !isHermitian(h)
+        h.coeff[end] = complex(zero(T), nextfloat(zero(T)))
+        @test !isHermitian(h)
+        h.str[end].phase = posImg
+        @test isHermitian(h)
+    end
+end
+
 @testset "absorbPhases!" begin
+    s = pauli"iX"
+    storage = Complex{Int8}[-128, 1]
+    @test_throws ArgumentError absorbPhases!([s, s], view(storage, [1, 1]))
+    @test storage == [-128, 1] && s == pauli"iX"
+    absorbPhases!([s, s], view(storage, [2, 1]))
+    @test storage == [-128im, im] && s == pauli"X"
+    nWide = count_zeros(zero(UInt128)) + 1
+    wide = fill(ComplexF64(1), nWide)
+    @test_throws ArgumentError absorbPhases!([s, s], view(wide, [nWide, nWide]), false)
+    repeated = view(wide, fill(1, nWide))
+    @test_throws ArgumentError absorbPhases!(fill(s, nWide), repeated)
+    @test all(isone, wide)
+    t = pauli"-X"
+    absorbPhases!(fill(t, nWide), view(wide, collect(nWide:-1:1)))
+    @test all(==(-1), wide) && t == pauli"X"
+
     #> Two slots can refer to the same mutable Pauli string
     s = pauli"iX"
     c = Complex{Int}[2, 3]
@@ -779,6 +872,95 @@ indexTerm(hStr, 1, false).first.phase = posImg #> `hStr` represents `typemin(Int
 setCoeff!(hStr, 2im, 1)                        #> `hStr` represents `-2*Z`
 @test  isHermitian(hStr)
 
+@testset "Imaginary parts of phase-included coefficients" begin
+    #> The real sum 200 is outside Int8 even though the imaginary sum is zero.
+    h = PauliSum([pauli"X", pauli"Z"], Complex{Int8}[100+im, 100-im])
+    fill!(h.str, pauli"X")
+    @test isHermitian(h)
+    h.str .= (pauli"iX", pauli"-iX")
+    h.coeff .= (1-100im, 1+100im)
+    @test isHermitian(h)
+    h.coeff .= (0-128im, 0-128im)
+    @test isHermitian(h)
+    h.str .= (pauli"X", pauli"-X")
+    @test isHermitian(h)
+    h.str[begin+1] = pauli"X"
+    @test !isHermitian(h) #> -256 would wrap to zero in Int8
+
+    #> Cancellation is local to a string, including any implicit identity padding.
+    h = PauliSum(Int, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
+    h.str .= (pauli"iX", pauli"-Z", pauli"-iXI", pauli"Z")
+    h.coeff .= (3+2im, 4+im, 3-im, im)
+    @test isHermitian(h)
+    h.str[begin+2] = PauliStr(pauli"-iX", 8sizeof(UInt)+1)
+    before = deepcopy(h.str), copy(h.coeff)
+    @test isHermitian(h)
+    @test (h.str, h.coeff) == before
+    h.str[begin+2] = pauli"-iIX"
+    @test !isHermitian(h)
+    h.str .= (pauli"i", pauli"-Z", pauli"-iII", pauli"Z")
+    @test isHermitian(h)
+
+    for T in (Int8, Int64, Int128, BigInt, Rational{Int8}, Rational{BigInt})
+        h = PauliSum(T, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
+        fill!(h.str, pauli"X")
+        h.coeff .= (100im, 100im, -99im, -101im)
+        @test isHermitian(h)
+        h.coeff[end] = -100im
+        @test !isHermitian(h)
+        if T <: Rational
+            h.coeff .= (im//101, im//103, -im//103, -im//101)
+            @test isHermitian(h)
+        end
+    end
+
+    for T in (Float16, Float32, Float64)
+        h = PauliSum(T, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
+        fill!(h.str, pauli"X")
+        a, b = floatmax(T), nextfloat(zero(T))
+        h.coeff .= (complex(0, a), complex(0, b), complex(0, -a), complex(0, -b))
+        @test isHermitian(h)
+        h.coeff[end] = 0
+        @test !isHermitian(h)
+        h.coeff .= (complex(0, a), complex(0, a), complex(0, -a), complex(0, -a))
+        @test isHermitian(h)
+    end
+    h = PauliSum(Float64, [pauli"I", pauli"X", pauli"Y"])
+    fill!(h.str, pauli"X")
+    h.coeff .= (0.1im, 0.2im, -0.3im)
+    @test !isHermitian(h)
+    h.coeff .= (0.5im, 0.25im, -0.75im)
+    @test isHermitian(h)
+
+    h = PauliSum(BigFloat, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
+    fill!(h.str, pauli"X")
+    x, y = BigFloat(1025, precision=64), BigFloat(-1024, precision=32)
+    h.coeff .= (complex(0, x), complex(0, y), -im, 0)
+    setprecision(BigFloat, 8) do
+        @test isHermitian(h)
+        h.coeff[begin+2] = 0
+        @test !isHermitian(h)
+    end
+    a, b = floatmax(BigFloat), floatmin(BigFloat)
+    h.coeff .= (complex(0, a), complex(0, b), complex(0, -a), complex(0, -b))
+    @test isHermitian(h)
+    h.coeff[end] = 0
+    @test !isHermitian(h)
+
+    h = PauliSum(Float64, [pauli"I", pauli"X"])
+    h.str .= (pauli"X", pauli"iX")
+    h.coeff .= (Inf, complex(0, Inf))
+    @test isHermitian(h)
+    h.coeff .= (complex(0, Inf), -Inf)
+    @test !isHermitian(h)
+    for c in (complex(NaN, 0), complex(0, NaN))
+        h.coeff .= (c, 0)
+        @test !isHermitian(h)
+        h.coeff .= (im, c)
+        @test !isHermitian(h)
+    end
+end
+
 #> `isIdentity`
 @test  isIdentity(PauliStr())
 @test  isIdentity(PauliSum(Int, [PauliStr(2)]))
@@ -797,16 +979,14 @@ setCoeff!(hIds, -4, 3)
 setCoeff!(hIds, -3, 3)
 @test !isIdentity(hIds)    #> 3 + 2 - 3 == 2
 
-#> `isHermitian`, `isIdentity` only rely on the canonical form of a `PauliSum` when it 
-#> represents the operator exactly. The terms that the constructor would merge are merged 
-#> for the judgment when the core data type is an exact numeric type, whereas a 
-#> floating-point `PauliSum` that stores such terms is judged from its stored terms alone.
+#> `isHermitian` recognizes exact cancellation for every core data type. 
+#> `isIdentity` retains its separate policy for floating-point sums.
 for T in (Int, Rational{Int}, Float64)
     isExact = !(T <: AbstractFloat)
     #>> `hSelf` stores `X` three times: `-im*X + X + im*X == X`
     hSelf = PauliSum([pauli"X", pauli"Y", pauli"Z"], Complex{T}[1, im, -im])
     fill!(hSelf.str, pauli"X")
-    @test isHermitian(hSelf) == isExact && isHermitian(PauliSum(hSelf))
+    @test isHermitian(hSelf) && isHermitian(PauliSum(hSelf))
     #>> `hUnit` stores `I` twice: `2*I - I == I`
     hUnit = PauliSum([pauli"I", pauli"Z"], T[2, -1])
     stamp!(indexTerm(hUnit, 2, false).first, 1, symI)
@@ -833,7 +1013,7 @@ setCoeff!(hSpare, 1e-300, 2)
 hReal = PauliSum([pauli"X", pauli"Z"], [0.1, 0.2])
 stamp!(indexTerm(hReal, 1, false).first, 1, symX) #> The first stored term is `Z`
 @test isHermitian(hReal) && !isExplicitZeroOp(hReal) && !isIdentity(hReal)
-#>> For exact core data types, the merge follows the overflow checking policy of `PauliSum`
+#>> Only `isIdentity` needs the sum of the real coefficients here.
 hTwice = PauliSum([pauli"X", pauli"Z"], Int8[100, 100])
 stamp!(indexTerm(hTwice, 1, false).first, 1, symX) #> `hTwice` stores `X` twice
 @test !isExplicitZeroOp(hTwice) #> `isExplicitZeroOp` simply fails instead of throwing
@@ -940,6 +1120,8 @@ end
 end
 
 @testset "curtail" begin
+    @test_throws DomainError curtail(PauliSum([pauli"X"], 1.0), NaN)
+    @test_throws DomainError curtail(PauliSum(Float32), NaN32; relative=true)
     h = PauliSum([pauli"XI", pauli"IZ", pauli"ZZ"], [1.0, 1e-16, -0.5im])
     for T in (Float16, Float32, Float64)
         m = floatmax(T)
@@ -1266,6 +1448,7 @@ end
 
     #> Input validation
     @test_throws DomainError compareSites(pauli"X", pauli"X", startSite=0)
+    @test_throws DomainError compareSites(pauli"X", pauli"X", finalSite=typemax(UInt))
     @test_throws DomainError compareSites(pauli"X", pauli"X", finalSite=1, startSite=-1)
 
     @testset "Cross-check with `indexSite`" begin
@@ -1283,6 +1466,11 @@ end
             if !iszero(countSites(b)) && rand(rng, Bool)
                 stamp!(b, rand(rng, 1:countSites(b)), rand(rng, syms))
             end
+
+            n = max(countSites(a), countSites(b))
+            full = all(indexSite(a, k, true) == indexSite(b, k, true) for k in 1:n)
+            @test compareSites(a, b) == full
+            @test compareSites(a, b, startSite=UInt8(1), finalSite=Int128(n+1)) == full
 
             iFinal = rand(rng, 0:72)
             iStart = rand(rng, 1:72)

@@ -77,15 +77,18 @@ result does not reference any data in either `h1` or `h2`.
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, the precision level at which the coefficients of equal strings are 
-    merged is determined by 
-    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`.
+    `PauliSum`, phase absorption and term merging use the precision of 
+    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`. The resulting 
+    coefficients are then converted to `Complex{T}`.
 """
 function add(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
-    PauliSum(T, MemoryChain(h1.str, h2.str), MemoryChain(h1.coeff, h2.coeff), 
-             simplification)
+    #> Convert each input directly to the accumulation type. A narrower intermediate 
+    #> promotion can discard a difference that is representable at this precision.
+    C = extendType(T, complex( promoteCoreType(h1, h2) ))
+    coeffs = MemoryChain{C}(h1.coeff, h2.coeff)
+    PauliSum(T, MemoryChain(h1.str, h2.str), coeffs, simplification)
 end
 
 add(h1::PauliSum, h2::PauliSum, simplification::Bool=true) = 
@@ -109,15 +112,16 @@ applied to the result. The result does not reference any data in either `h` or `
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, the precision level at which the coefficients of equal strings are 
-    merged is determined by 
-    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`.
+    `PauliSum`, phase absorption and term merging use the precision of 
+    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`. The resulting 
+    coefficients are then converted to `Complex{T}`.
 """
 function add(::Type{T}, h::PauliSum, term::PStrCoeffPair, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     strs = MemoryChain(h.str, genMemory(term.first))
-    coeffs = MemoryChain(h.coeff, genMemory(term.second))
+    C = extendType(T, complex( promoteCoreType(h, term) ))
+    coeffs = MemoryChain{C}(h.coeff, genMemory(term.second))
     PauliSum(T, strs, coeffs, simplification)
 end
 
@@ -175,8 +179,9 @@ falls back to calling the second method with all the terms encapsulated into the
 
 !!! info
     In the first method, `T` specifies the core type of the returned `PauliSum`. The 
-    coefficients are first converted to `Complex{C}`, then merged according to the 
-    [`PauliSum`](@ref) constructor's precision rules. If `eltype(terms)` admits a single 
+    coefficients are converted directly to `$(extendType|>repr)(T, Complex{C})` for 
+    phase absorption and term merging, as in [`$(add|>repr)`](@ref). The resulting 
+    coefficients are then converted to `Complex{T}`. If `eltype(terms)` admits a single 
     concrete type `PauliSum{C}`, that type determines `C`. Otherwise, `C` is obtained by 
     promoting the core types of the `PauliSum` instances in `terms` at runtime. Bare 
     `PauliStr` instances do not participate in this promotion. If neither `eltype(terms)` 
@@ -205,13 +210,15 @@ where `T1` must be convertible to `Complex{T}` through `Base.convert`. For every
 no data copying) and `strCoeffPair.second` references its associated coefficient. When 
 `passStoredStr=false` (by default), `strCoeffPair.first` instead references a fresh copy of 
 each such `PauliStr` with the copy's phase absorbed into the associated coefficient 
-(expressed as the same data type). Consequently, `f` receives the same `strCoeffPair` 
-even if the phase is stored differently for representing the same scaled Pauli string 
-(e.g., `pauli"iZ"` versus `PauliSum([pauli"Z"], [1im])`).
+(expressed as the same data type). Phase absorption can therefore overflow in the 
+stored coefficient type before `f` is called. With `passStoredStr=true`, any phase on 
+the stored string is absorbed after applying `f`. 
 
-In both cases for `passStoredStr`, `f(strCoeffPair)` is converted to `Complex{T}` before 
-the terms are merged in that type. A rational component converted to `BigFloat` is rounded 
-once from its exact value.
+Furthermore, this method uses `Complex{T}` for both conversion of each `f(strCoeffPair)` 
+and subsequent merging. For instance, two equal strings with coefficients `0.5` can merge 
+to give an integer in `combine(Int, terms)`, whereas `combine(last, Int, terms)` throws an 
+`InexactError`. A rational coefficient component converted to `BigFloat` is rounded once 
+from its exact value.
 
 # Examples
 ```jldoctest
@@ -260,7 +267,8 @@ function combine(::Type{T}, terms::AbstractVector{<:PauliStrOrSum},
     end
 
     #> The coefficients are concatenated following the core data-type promotion rule
-    extC = Complex{typeStable ? T1 : foldr(promoteCoreType, terms, init=Union{})}
+    C = typeStable ? T1 : foldr(promoteCoreType, terms, init=Union{})
+    extC = extendType(T, Complex{C})
     strs, coeffs = dissectTerms(last, extC, terms, true)
     PauliSum(T, strs, coeffs, simplification)
 end
@@ -352,9 +360,9 @@ the result. The result does not reference any data in either `h1` or `h2`.
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, the precision level at which the coefficients of equal strings are 
-    merged is determined by 
-    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`.
+    `PauliSum`, phase absorption and term merging use the precision of 
+    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`. The resulting 
+    coefficients are then converted to `Complex{T}`.
 """
 function sub(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
@@ -362,7 +370,8 @@ function sub(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
     strs = vcat(h1.str, h2.str)
     half = @view strs[begin+countStrings(h1):end]
     map!(x->scale!(PauliStr(x), negRea), half)
-    PauliSum(T, strs, MemoryChain(h1.coeff, h2.coeff), simplification)
+    C = extendType(T, complex( promoteCoreType(h1, h2) ))
+    PauliSum(T, strs, MemoryChain{C}(h1.coeff, h2.coeff), simplification)
 end
 
 sub(h1::PauliSum, h2::PauliSum, simplification::Bool=true) = 
@@ -388,9 +397,9 @@ either `h` or `term`.
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, the precision level at which the coefficients of equal strings are 
-    merged is determined by 
-    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`.
+    `PauliSum`, phase absorption and term merging use the precision of 
+    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`. The resulting 
+    coefficients are then converted to `Complex{T}`.
 """
 function sub(::Type{T}, h::PauliSum, term::PStrCoeffPair, simplification::Bool=true
              ) where {T<:SignedReal}

@@ -2267,9 +2267,28 @@ function compareSites(pStr1::PauliStr, pStr2::PauliStr; startSite::Integer=1,
     finalSiteInt = toBitIntData(finalSite, :finalSite)
     startSiteInt > 0 || throw(DomainError(startSite, "`startSite` must be positive."))
 
+    if startSiteInt == 1 && finalSiteInt >= max(countSites(pStr1), countSites(pStr2))
+        return iszero(cmpSiteWords(pStr1, pStr2))
+    end
+
     siteWindow = startSiteInt:finalSiteInt
     compareBits(pStr1.x, pStr2.x, siteWindow) || (return false)
     compareBits(pStr1.z, pStr2.z, siteWindow)
+end
+
+
+#> Compare site words in lexicographic order, ignoring phases and trailing 
+#> identity sites. Both strings must have zero padding bits (see `sanitize!`).
+function cmpSiteWords(a::PauliStr, b::PauliStr)
+    for i in 1:max(length(a.x), length(b.x))
+        ax = get(a.x, firstindex(a.x)+i-1, zero(UInt))
+        bx = get(b.x, firstindex(b.x)+i-1, zero(UInt))
+        ax == bx || (return cmp(ax, bx))
+        az = get(a.z, firstindex(a.z)+i-1, zero(UInt))
+        bz = get(b.z, firstindex(b.z)+i-1, zero(UInt))
+        az == bz || (return cmp(az, bz))
+    end
+    0
 end
 
 
@@ -2278,33 +2297,151 @@ end
 
     isHermitian(op::PauliSum) -> Bool
 
-Return `true` if the operator represented by `op` is Hermitian, i.e., `op == op'` (see 
-[`$(toAdjoint|>repr)`](@ref)). The judgment is exact, so an operator that is Hermitian in 
-exact arithmetic can fail the test if its coefficients carry floating-point rounding 
-residues.
+Return whether the operator represented by `op` equals its Hermitian adjoint (see 
+[`$(toAdjoint|>repr)`](@ref)). A `PauliStr` is Hermitian if its phase is real.
+
+For `op::PauliSum{T}`, let ``c_i`` denote the stored coefficient of term ``i`` and ``p_i`` 
+the phase of its string. Its imaginary contribution is ``\\operatorname{Im}(p_i c_i)``.
 
 # Verification of mergeable terms
-When `op::PauliSum{T}` has mergeable terms (hence it's not in the canonical form) and 
-`T` is an exact core data type (e.g., `Int` or `Rational{Int}`), a canonical-form copy of 
-`op` is constructed for verification (following the overflow checking policy of 
-`PauliSum`). In contrast, the terms in `op::PauliSum{<:AbstractFloat}` are never merged for 
-the verification; to have such an `op` verified with its terms merged, canonicalize it 
-first (e.g., via `PauliSum(op)`).
+Two strings belong to the same group if they agree up to their phases and trailing 
+identity sites. For a `PauliSum` with finite coefficients, `isHermitian(op)` returns 
+`true` if and only if the imaginary contributions sum to zero in every group. The 
+criterion is exact for the stored values, including floating-point values. Neither 
+the real nor the imaginary sums have to fit in `T`.
+
+A NaN in either component of any coefficient or an infinite imaginary contribution 
+gives `false`. An infinite real part after including the phase does not affect the 
+zero-sum criterion.
+
+# Comparison with the adjoint
+Suppose `op` is in the simplified form and its strings have no surplus bits (see 
+[`sanitize!`](@ref)). If the conjugate of every stored coefficient is representable in 
+`Complex{T}`, `isHermitian(op)` is equivalent to `op == op'`. In particular, both 
+expressions return `false` if any coefficient contains a NaN.
+
+If negating the imaginary part of a stored coefficient in `T` would cause integer 
+overflow, `isHermitian(op)` returns `false` for such a simplified sum and `op'` throws 
+an `OverflowError`.
+
+# Examples
+```jldoctest
+julia> h = PauliSum([pauli"X", pauli"Z"], [1.0 + im, 1.0 - im]);
+
+julia> isHermitian(h)
+false
+
+julia> fill!(h.str, pauli"X");
+
+julia> isHermitian(h)
+true
+```
 """
 function isHermitian(op::PauliStr)
     (op.phase != posImg) && (op.phase != negImg)
 end
 
-function isHermitian(op::PauliSum)
-    if (all(isHermitian, op.str) && all(isreal, op.coeff)) || all(iszero, op.coeff)
-        true
-    elseif (isone∘countStrings)(op) #> This branch assumes a single nonzero coefficient
-        c = first(op.coeff)
-        iszero(real(c)) ? !isHermitian(op.str|>first) : false
-    else #> The canonical form is only relied on when it represents `op` exactly
-        isCan, opLocal = toExactCanonicalForm(op)
-        isCan && all(isreal(c) for c in opLocal.coeff)
+function isHermitian(op::PauliSum{T}) where {T<:SignedReal}
+    for (i, (s, c)) in enumerate(zip(op.str, op.coeff))
+        isnan(c) && (return false)
+        iszero(isHermitian(s) ? imag(c) : real(c)) && continue
+        #> The first nonzero contribution needs a matching string to cancel it.
+        for j in (i+1):countStrings(op)
+            t = op.str[begin+j-1]
+            iszero(cmpSiteWords(s, t)) && (return checkImaginarySums(op, i))
+        end
+        return false
     end
+    true
+end
+
+
+#> Each nonzero finite binary component is an integer times 2^e. Use the stored 
+#> precision of a BigFloat even if the current working precision is lower.
+function isZeroImaginarySum!(terms::AbstractVector{Tuple{PauliStr, T}}) where
+                            {T<:AbstractFloat}
+    scale(x) = exponent(x) + 1 - precision(x)
+    function mantissa(x, e)
+        if T <: IEEE754Float
+            return Int64(ldexp(x, -e))
+        elseif x isa BigFloat && precision(x) > precision(BigFloat)
+            return setprecision(()->BigInt(ldexp(x, -e)), BigFloat, precision(x))
+        end
+        BigInt(ldexp(x, -e))
+    end
+
+    #> Work from finer to coarser scales. Every remaining value is a multiple of 
+    #> 2^e, so any unmatched lower bit rules out cancellation. This avoids building 
+    #> an integer spanning a potentially enormous gap between BigFloat exponents.
+    sort!(terms, by=t->scale( last(t) ))
+    prev = scale(last( first(terms) ))
+    #> An IEEE significand has at most 53 bits. Int128 holds the sum of up to 
+    #> typemax(Int) such integers, and the exact shifts only reduce its magnitude.
+    total = zero(T <: IEEE754Float ? Int128 : BigInt)
+    for (_, x) in terms
+        e = scale(x)
+        if e > prev && !iszero(total)
+            gap = unsigned(e) - unsigned(prev)
+            trailing_zeros(total) < gap && (return false)
+            total >>= gap
+        end
+        total += mantissa(x, e)
+        prev = e
+    end
+    iszero(total)
+end
+
+function isZeroImaginarySum!(terms::AbstractVector{Tuple{PauliStr, T}}) where
+                            {T<:IntegerOrRational}
+    iszero(sum(last, terms))
+end
+
+
+#> Only the terms from start onward can contribute. Promote before negation to 
+#> handle typemin(T). Even typemax(Int) Int64 contributions fit in Int128.
+function checkImaginarySums(op::PauliSum{T}, start::Int) where {T<:SignedReal}
+    W = if T <: AbstractFloat
+        T
+    elseif T <: BitSInteger && sizeof(T) <= sizeof(Int64)
+        Int128
+    else
+        big(T)
+    end
+    terms = Tuple{PauliStr, W}[]
+    for i in start:countStrings(op)
+        s, c = op.str[begin+i-1], op.coeff[begin+i-1]
+        y = isHermitian(s) ? imag(c) : real(c)
+        (isnan(c) || !isfinite(y)) && (return false)
+        iszero(y) && continue
+        x = condNeg(convert(W, y), s.phase == negRea || s.phase == negImg)
+        #> Discard adjacent opposite contributions before sorting.
+        if !isempty(terms)
+            t, z = last(terms)
+            if iszero(cmpSiteWords(s, t)) && checkNeg(x, z)
+                pop!(terms)
+                continue
+            end
+        end
+        push!(terms, (s, x))
+    end
+
+    sort!(terms, by=first, lt=(a, b)->cmpSiteWords(a, b) < 0)
+    i = 1
+    while i <= length(terms)
+        j = i + 1
+        s = first(terms[begin+i-1])
+        while j <= length(terms) && iszero(cmpSiteWords(s, first(terms[begin+j-1])))
+            j += 1
+        end
+        j == i + 1 && (return false)
+        if j == i + 2
+            checkNeg(last(terms[begin+i-1]), last(terms[begin+i])) || (return false)
+        else
+            isZeroImaginarySum!(@view terms[begin+i-1:begin+j-2]) || (return false)
+        end
+        i = j
+    end
+    true
 end
 
 

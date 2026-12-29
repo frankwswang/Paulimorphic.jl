@@ -1553,42 +1553,56 @@ end
 """
     canonicalize!(h::PauliSum) -> PauliSum
 
-Rewrite `h` into the [canonical form](@ref `PauliSum`) in place and return it: absorb 
-every string's phase into its coefficient (stored in `h.coeff`), then sort the Pauli 
-terms into strictly ascending order of their strings (based on 
-[`$(sortStrings!|>repr)`](@ref)). Phases are reset after each successful update (see
-[`$(absorbPhases!|>repr)`](@ref) with `deferPhaseReset=false`).
+Restore the [canonical form](@ref `PauliSum`) of `h` (with zero-padding invariant of each 
+stored [`PauliStr`](@ref)) in place. Absorb each phase into the corresponding coefficient 
+and sort the terms by their strings. Each string retains its explicit sites and site count. 
+All terms are retained, including those with zero coefficients. On success the function 
+returns `h` and [`isCanonical(h)`](@ref `isCanonical`) returns `true`.
 
-This function preserves the term count. In other words, it does **not** merge terms with 
-equal strings, drop terms with zero coefficients, or rebuild the strings to a common site 
-count. Therefore, when the strings of `h` do not share the same site count, or when two 
-of them are equal up to their phases (so that their terms would be merged), the canonical 
-form cannot be restored in place: an `ArgumentError` is thrown before `h` is mutated, and 
-`h` should be rebuilt via `PauliSum(h, false)` (or `PauliSum(h)`) instead.
+If the strings have different site counts or two strings agree on every explicit site 
+regardless of phase and padding, the function throws an `ArgumentError` before changing 
+`h`. To rebuild such a sum, use `PauliSum(h, false)`.
+
+If absorbing a phase into an exact coefficient overflows, the function throws an 
+`OverflowError` and leaves `h` unchanged.
+
+# Examples
+```jldoctest
+julia> h = PauliSum([pauli"X"], 1);
+
+julia> only(h.str).z[end] |= UInt(2);
+
+julia> isCanonical(h)
+false
+
+julia> canonicalize!(h) === h && isCanonical(h) && only(h.str) == pauli"X"
+true
+```
 """
 function canonicalize!(h::PauliSum)
-    (iszero∘countStrings)(h) && (return h)
-    strs = h.str
-    coeffs = h.coeff
-
-    #> The two conditions that cannot be restored in place are verified before any mutation
+    isCanonical(h) && (return h)
+    strs, coeffs = h.str, h.coeff
     if !allEqualSiteCounts(strs)
-        throw(ArgumentError("`h` holds strings with different site counts, so it cannot "*
-                            "be canonicalized in place. Rebuild it via "*
-                            "`PauliSum(h, false)` instead."))
+        throw(ArgumentError("The strings of `h` have different site counts. Rebuild "*
+                            "via `PauliSum(map(PauliStr, h.str), h.coeff, false)`."))
     end
 
-    if !allUniquePauliBits(strs)
-        throw(ArgumentError("`h` contains terms with equal strings (up to their phases), "*
-                            "which cannot be merged in place. Rebuild `h` via "*
-                            "`PauliSum(h, false)` instead."))
+    #> Check for duplicates without mutating the input. Phase is the last sort key, 
+    #> so absorbing phases preserves this permutation once duplicates are ruled out.
+    clean = sanitize(strs)
+    scope = sortPermStrings(clean)
+    if !allUniquePauliBits(clean, scope)
+        throw(ArgumentError("The terms of `h` with identical site operators cannot "*
+                            "be merged in place. Rebuild `h` via `PauliSum(h, false)`."))
     end
 
-    absorbPhases!(strs, coeffs, false)
-    sortStrings!(strs, coeffs, false) #> The strings alone form a total order
-
+    absorbPhases!(strs, coeffs) #> Check exact coefficients for overflow before mutation
+    clean === strs || foreach(sanitize!, strs)
+    copyto!(strs, strs[scope])
+    copyto!(coeffs, coeffs[scope])
     h
 end
+
 
 #> Internal function for efficient Pauli-bit checking
 function allEqualSiteCounts(strs::AbstractVector{PauliStr})
@@ -1601,36 +1615,36 @@ function allEqualSiteCounts(strs::AbstractVector{PauliStr})
 end
 
 
-function allUniquePauliBits(strs::AbstractVector{PauliStr})
-    nStr = length(strs)
-
-    if nStr > 0
-        strBuffer = sort(strs) #> Strings equal up to their phases become adjacent
-
-        for i in 1:(nStr-1)
-            compareSites(strBuffer[begin+i-1], strBuffer[begin+i]) && (return false)
-        end
+#> Strings equal up to phase are adjacent under the permutation from `sortPermStrings`
+function allUniquePauliBits(strs::AbstractVector{PauliStr},
+                            scope::AbstractVector{Int}=sortPermStrings(strs))
+    for i in 2:length(scope)
+        a = strs[begin+scope[begin+i-2]-1]
+        b = strs[begin+scope[begin+i-1]-1]
+        compareSites(a, b) && (return false)
     end
-
     true
 end
 
 
 #> Lazy canonicalization that potentially references the `PauliStr` stored in `h`
 function lazyCanonicalize(h::PauliSum, simplification::Bool=false)
-    if isCanonical(h, simplification)
-        h
-    else
-        strs = h.str
-        bl = all(str->isequal(posRea, str.phase), strs) && allEqualSiteCounts(strs) && 
-                                                           allUniquePauliBits(strs)
-        if bl && !(simplification && any(iszero, h.coeff))
-            hShallow = PauliSum(_->true, h, false)
-            canonicalize!(hShallow)
-        else
-            PauliSum(h, simplification)
+    isCanonical(h, simplification) && (return h)
+    strs = sanitize(h.str)
+    if strs === h.str && all(str->str.phase == posRea, strs) &&
+       allEqualSiteCounts(strs) && !(simplification && any(iszero, h.coeff))
+        scope = sortPermStrings(strs)
+        if allUniquePauliBits(strs, scope)
+            res = PauliSum(_->true, h, false)
+            for (i, j) in enumerate(scope)
+                res.str[begin+i-1] = strs[begin+j-1]
+                res.coeff[begin+i-1] = h.coeff[begin+j-1]
+            end
+            return res
         end
     end
+
+    PauliSum(strs, h.coeff, simplification)
 end
 
 lazyCanonicalize(s::PauliStr, ::Bool=false) = 

@@ -204,8 +204,13 @@ mutable struct PauliStr <: DiscreteOperator
     end
 end
 
-PauliStr(pStr::PauliStr, nSite::Integer=pStr.n, phase::PhaseFactor=pStr.phase) = 
-PauliStr(pStr.x, pStr.z, phase, nSite)
+function PauliStr(pStr::PauliStr, nSite::Integer=pStr.n, phase::PhaseFactor=pStr.phase)
+    res = PauliStr(pStr.x, pStr.z, phase, nSite)
+    #> An extension can expose padding bits in the last word copied from the source
+    iWord = length(pStr.x)
+    res.n > pStr.n && clearPaddingBits!(res, iWord, pStr.n, iWord)
+    res
+end
 
 
 function Base.hash(pStr::PauliStr, hashCode::UInt)
@@ -1419,9 +1424,9 @@ end
 """
     sanitize!(str::PauliStr) -> PauliStr
 
-Restore the zero-padding invariant of [`PauliStr`](@ref) by clearing the bits beyond site 
-`str.n` in both `str.x` and `str.z`, and return `str`. The explicit sites, site count and 
-phase are unchanged. The call has no effect when `str.n` is a multiple of 
+Sanitize `str` in place by clearing all bits beyond explicit site count `str.n` in `str.x` 
+and `str.z` (i.e., the padding bits), and return `str`. The sites in `1:str.n` and the 
+string phase are unchanged. The call has no effect when `str.n` is a multiple of 
 `8 * sizeof(UInt)`, including zero.
 
 # Examples
@@ -1434,13 +1439,22 @@ julia> sanitize!(str) === str && str == pauli"-iX"
 true
 ```
 """
-function sanitize!(str::PauliStr)
+sanitize!(str::PauliStr) = clearPaddingBits!(str, length(str.x), str.n)
+
+
+function clearPaddingBits!(str::PauliStr, iWord::Int, iSite::Int, 
+                           iWordMax::Int=length(str.x))
     nSitePerWord = 8 * sizeof(UInt)
-    remSites = str.n & (nSitePerWord - 1) #>> More efficient than `str.n % nSitePerWord`
+    remSites = iSite & (nSitePerWord - 1) #>> More efficient than `str.n % nSitePerWord`
     if !iszero(remSites)
-        maskStr = (one(UInt) << remSites) - one(UInt) #>> Last `remSites` bits are one
-        str.x[end] &= maskStr
-        str.z[end] &= maskStr
+        mask = (one(UInt) << remSites) - one(UInt) #>> Last `remSites` bits are one
+        str.x[begin+iWord-1] &= mask
+        str.z[begin+iWord-1] &= mask
+    end
+
+    for w in (iWord+1):iWordMax #>> Every word in `(iWord+1):iWordMax` is also cleared
+        str.x[begin+w-1] &= zero(UInt)
+        str.z[begin+w-1] &= zero(UInt)
     end
 
     str

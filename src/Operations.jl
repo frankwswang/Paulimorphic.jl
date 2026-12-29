@@ -1174,7 +1174,7 @@ function formatAdjointOperand(::Type{T}, op::PauliStrOrSum) where {T<:SignedReal
 
     #> Reject duplicates after padding, before any addition. Widen an exact component 
     #> if necessary so that absorbing a phase can negate its most negative value.
-    strs = op.str
+    strs = sanitize(op.str)
     if !allEqualSiteCounts(strs)
         n = countSites(op)
         strs = map(s -> PauliStr(s, n), strs)

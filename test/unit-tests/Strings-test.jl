@@ -685,14 +685,69 @@ end
     hn.str[begin] = pauli"XI" #> Equal strings again, now sharing a site count of two
     @test_throws ArgumentError canonicalize!(hn)
 
-    #> Phase absorption is overflow-checked for exact coefficient types; a failure leaves 
-    #> the offending term untouched, so `h` still represents the same operator
+    #> Overflow in a later term must leave earlier phases and padding untouched.
     hi = PauliSum([pauli"X", pauli"Z"], [typemin(Int), 1]) #> Stored: `Z` => 1, `X` => min
-    indexTerm(hi, 2, false).first.phase = negRea
+    first(hi.str).phase = posImg
+    first(hi.str).x[end] |= UInt(2)
+    last(hi.str).phase = negRea
+    before = deepcopy(hi)
     @test_throws OverflowError canonicalize!(hi)
-    @test hi.str[begin+1].phase == negRea && hi.coeff[begin+1] == Complex(typemin(Int))
-    @test PauliSum(Int128, hi) == 
-          PauliSum([pauli"X", pauli"Z"], [-Int128(typemin(Int)), Int128(1)])
+    @test isequal(hi, before)
+    @test PauliSum(Int128, hi) ==
+          PauliSum([pauli"X", pauli"Z"], [-Int128(typemin(Int)), im * Int128(1)])
+end
+
+@testset "Zero padding and canonical form" begin
+    w = 8sizeof(UInt)
+    for n in (0, 1, w-1, w, w+1, 2w, 2w+1)
+        h = PauliSum([PauliStr(n, symY)], 1)
+        @test isCanonical(h, true)
+        @test canonicalize!(h) === h && only(h.str) == PauliStr(n, symY)
+        iszero(n % w) && continue
+
+        str = only(h.str)
+        for bits in (str.x, str.z)
+            bits[end] |= one(UInt) << (n % w)
+            before = deepcopy(h)
+            @test !isCanonical(h) && !isCanonical(h, true)
+            @test_throws ArgumentError sumCoeffs(h)
+            @test h == before
+            @test canonicalize!(h) === h && isCanonical(h, true)
+            @test only(h.str) === str && str == PauliStr(n, symY)
+        end
+    end
+
+    #> Nonzero padding distorts the order by weight. Retain zero terms and the original 
+    #> strings while reordering the coefficients and absorbing a nontrivial phase.
+    for n in (1, w+1)
+        x, z = PauliStr(n, symX), PauliStr(n, symZ)
+        h = PauliSum([x, z], [0, 3], false)
+        a, b = h.str
+        a.x[end] |= UInt(2)
+        a.phase = negImg
+        reverse!(h.str)
+        reverse!(h.coeff)
+        @test canonicalize!(h) === h && isCanonical(h) && !isCanonical(h, true)
+        @test h == PauliSum([x, z], [0, -3im], false)
+        @test first(h.str) === a && last(h.str) === b
+
+        #> Padding may hide a duplicate even when the raw strings sort strictly.
+        h = PauliSum([x, z], [2, 3])
+        h.str[begin] = PauliStr(x)
+        last(h.str).z[end] |= UInt(2)
+        @test !isCanonical(h)
+        for phase in (posRea, negImg)
+            first(h.str).phase = phase
+            before, refs = deepcopy(h), copy(h.str)
+            @test_throws ArgumentError canonicalize!(h)
+            @test isequal(h, before) && all(h.str .=== refs)
+        end
+
+        h.str[begin] = PauliStr(n+1)
+        before = deepcopy(h)
+        @test_throws ArgumentError canonicalize!(h)
+        @test isequal(h, before)
+    end
 end
 
 @testset "Stored coefficient equality" begin

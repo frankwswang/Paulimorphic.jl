@@ -444,6 +444,18 @@ end
           5 .* toMatrix(pauli"X")
     @test toMatrix(PauliSum(hd)) == 5 .* toMatrix(pauli"X")
     @test toMatrix(Float64, hd, requireCanonical=false) == 5 .* toMatrix(pauli"X")
+    #>> Repair on a private copy, including before promoting a shorter string.
+    raw = PauliSum([pauli"Z", pauli"X"], [2, 3])
+    s = first(raw.str)
+    s.x[end] |= UInt(2)
+    before = deepcopy(raw)
+    @test_throws ArgumentError toMatrix(raw)
+    @test toMatrix(raw, requireCanonical=false) == [2 3; 3 -2]
+    @test raw == before && first(raw.str) === s
+    raw.str[end] = pauli"ZI"
+    before = deepcopy(raw)
+    @test toMatrix(raw, requireCanonical=false) == 5 .* toMatrix(pauli"ZI")
+    @test raw == before && first(raw.str) === s
     #>> A phase left inside a stored string (through the aliasing form of `indexTerm`)
     hp = PauliSum([pauli"X", pauli"Z"], [1.0, 2.0])
     indexTerm(hp, 1, false).first.phase = negRea #> The first stored term is `Z`

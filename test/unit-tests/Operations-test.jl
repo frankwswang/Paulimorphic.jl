@@ -1380,6 +1380,13 @@ end
     padded = PauliSum([pauli"XI", pauli"ZI"], Int8[1, 1])
     padded.str[begin] = pauli"X"
     @test !checkAdjoint(padded, PauliSum([pauli"XI"], 2.0))
+    #> A nonzero padding bit must not conceal a merge at floating-point promotion.
+    hidden = PauliSum([pauli"Z", pauli"X"], Int8[1, 1])
+    hidden.str[begin] = pauli"X"
+    first(hidden.str).z[end] |= UInt(2)
+    before = deepcopy(hidden)
+    @test !checkAdjoint(hidden, PauliSum([pauli"X"], 2.0))
+    @test hidden == before
     hNaN = PauliSum([pauli"X"], NaN)
     @test !checkAdjoint(hNaN, hNaN) && !checkAdjoint(hNaN, PauliSum(hNaN))
 

@@ -1180,9 +1180,7 @@ end
     countWeight(str::PauliStr) -> Int
 
 Return the Pauli weight of `str`, i.e., the number of sites on which `str` acts as a 
-non-identity single-site Pauli operator. The returned value is unaffected by any site 
-beyond the explicit site count, so it is bounded from above by 
-[`countSites(str)`](@ref `countSites`).
+non-identity single-site Pauli operator.
 """
 function countWeight(str::PauliStr)
     weight = zero(Int)
@@ -1421,10 +1419,20 @@ end
 """
     sanitize!(str::PauliStr) -> PauliStr
 
-Restore the [`PauliStr`](@ref) invariant that every bit after site `str.n` is zero, and 
-then return the mutated `str`. Only the final word of each buffer can hold such surplus 
-bits, which is subject to the sanitization. When `str.n` is an integer multiple of the word 
-size, the final word holds no padding and the call is a no-op.
+Restore the zero-padding invariant of [`PauliStr`](@ref) by clearing the bits beyond site 
+`str.n` in both `str.x` and `str.z`, and return `str`. The explicit sites, site count and 
+phase are unchanged. The call has no effect when `str.n` is a multiple of 
+`8 * sizeof(UInt)`, including zero.
+
+# Examples
+```jldoctest
+julia> str = pauli"-iX";
+
+julia> str.z[end] |= UInt(2);
+
+julia> sanitize!(str) === str && str == pauli"-iX"
+true
+```
 """
 function sanitize!(str::PauliStr)
     nSitePerWord = 8 * sizeof(UInt)
@@ -1795,6 +1803,11 @@ higher site indices (i.e., a *right* shift): the operator on site `k` is moved t
 `lowToHigh=false` the operators move toward lower site indices (a *left* shift). Vacated 
 sites are refilled with the identity, the site count `str.n` is preserved, and the overall 
 `.phase` is left unchanged.
+
+!!! note
+    With `lowToHigh=false`, nonzero padding bits can move into explicit sites. If direct 
+    buffer edits may have set any padding bits, call [`sanitize!(str)`](@ref `sanitize!`) 
+    before shifting. Clearing padding afterward cannot restore those sites.
 
 # Examples
 ```jldoctest
@@ -2645,11 +2658,11 @@ compensation. Conversion of a rational component to `BigFloat` rounds its exact 
 For exact coefficient types (e.g., `Rational`), the accumulation is carried out by exact 
 addition with overflow checking.
 
-By default, `checkForm=true` requires `h` to be in the canonical form (verified via
-[`isCanonical`](@ref)). For such an `h` whose strings have no surplus bits, `PauliSum(h)`
-only removes terms with zero coefficients. If all coefficients are finite and 
-`T<:$IEEE754Float`, then `sumCoeffs(h) == sumCoeffs(PauliSum(h))` holds under
-Julia's default floating-point settings. 
+With `checkForm=true` (the default), [`isCanonical(h)`](@ref `isCanonical`) must return 
+`true`. For such an `h`, `PauliSum(h)` only removes terms with zero coefficients. If all 
+coefficients are finite and `T<:$IEEE754Float`, then 
+`sumCoeffs(h) == sumCoeffs(PauliSum(h))` holds under Julia's default floating-point 
+settings.
 
 # Examples
 ```jldoctest

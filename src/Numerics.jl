@@ -989,8 +989,9 @@ function computeDyadicParts(c::RealOrComplex{<:IEEE754Float})
         n >> t, e - precision(Float64) + t
     end
 
-    a, i = (splitComponent∘real)(c)
-    b, j = (splitComponent∘imag)(c)
+    x, y = reim(c) #> Must first get `x` and `y` to ensure type inference
+    a, i = splitComponent(x)
+    b, j = splitComponent(y)
     k = max(0, -i, -j)
     i = iszero(a) ? 0 : i + k
     j = iszero(b) ? 0 : j + k

@@ -48,19 +48,17 @@ from word `i` to word `i+1`).
   four overall phase coefficients.
 - `.n::Int`: the number of sites (i.e., the "site count") the string explicitly acts on. 
 
-!!! note "Zero-padding invariant"
-    In both buffers of `str::PauliStr` returned by the constructors below, all bits beyond 
-    site `str.n` (i.e, the padding bits) are zero. No functions or operations in 
-    Paulimorphic change the padding bits at zeros to ones. Consequently, unless documented 
-    otherwise, operations on `PauliStr` or objects containing them assume this zero-padding 
-    invariant.
+!!! note "Sanitized strings"
+    A string `str::PauliStr` is **sanitized** iff all bits beyond site `str.n` are zero in 
+    both `str.x` and `str.z`. A collection of strings is sanitized iff every string in it 
+    is sanitized. All `PauliStr` constructors shown below return sanitized strings. Unless 
+    documented otherwise, operations on Pauli strings assume they are sanitized.
 
     !!! warning
-        Direct modifications of field `.z` or `.x` of a `PauliStr` that cause its padding 
-        bits to be non-zero (i.e, **unsanitizing** `PauliStr`), may lead to unexpected 
-        behaviors for functions (e.g., silently return wrong results) relying on the 
-        zero-padding invariant. To restore this invariant for an unsanitized `PauliStr`, 
-        call [`sanitize!(str)`](@ref `sanitize!`).
+        Direct modifications of field `.z` or `.x` of a `str::PauliStr` is discouraged as 
+        it can leave `str` unsanitized (i.e., causing the padding bits to be non-zero) and 
+        silently change the results of subsequent operations. To restore a sanitized 
+        string, call [`sanitize!(str)`](@ref `sanitize!`).
 
 # Equality
 Two `PauliStr` compare equal under `==` if and only if their corresponding fields compare 
@@ -123,10 +121,10 @@ single-site Pauli `siteOp::`[`PauliSym`](@ref). `nSite` must be non-negative.
     PauliStr
 
 Construct a copy of `pStr` rebuilt to explicitly act on `nSite` sites, which by default 
-preserves the site count of `pStr`. When `nSite > pStr.n` every site above `pStr.n` carries 
-the identity; when `nSite < pStr.n`, the sites above `nSite` are cropped away. `phase` 
-assigns the value of field `.phase`. The returned `PauliStr` holds freshly allocated 
-buffers and does not reference the data in `pStr`.
+preserves the site count of `pStr`. The copy is sanitized even if `pStr` is unsanitized. 
+When `nSite > pStr.n`, all added sites carry the identity. When `nSite < pStr.n`, 
+the sites above `nSite` are cropped away. `phase` assigns the value of field `.phase`. The 
+returned `PauliStr` holds freshly allocated buffers and does not reference `pStr`.
 """
 mutable struct PauliStr <: DiscreteOperator
     const x::Memory{UInt}
@@ -145,7 +143,7 @@ mutable struct PauliStr <: DiscreteOperator
         xStr = Memory{UInt}(undef, nWord); fill!(xStr, xEle)
         zStr = Memory{UInt}(undef, nWord); fill!(zStr, zEle)
 
-        #> Enforce resetting the padding bits to be zero
+        #> Sanitize the newly allocated string
         new(xStr, zStr, phase, nSiteInt) |> sanitize!
     end
 
@@ -170,7 +168,7 @@ mutable struct PauliStr <: DiscreteOperator
         copyto!(xStr, firstindex(xStr), xWords, firstindex(xWords), nWordLoad)
         copyto!(zStr, firstindex(zStr), zWords, firstindex(zWords), nWordLoad)
 
-        #> Enforce resetting the padding bits to be zero
+        #> Sanitize the newly allocated string
         new(xStr, zStr, phase, nSiteInt) |> sanitize!
     end
 
@@ -607,11 +605,11 @@ The core data type `T` is restricted to [`SignedReal`](@ref) (which excludes `Bo
 `Unsigned`, and `Rational{<:Unsigned}`) because phase absorption must be able to scale a 
 coefficient by `1`, `im`, `-1` or `-im`.
 
-The strings are deep-copied and rebuilt to have a common site count: the maximum site count 
-over `strs`. Therefore, every string in `res` explicitly acts on the same number of sites 
-(equal to [`countSites(res)`](@ref `countSites`)). Each string's phase is absorbed into its 
-matching coefficient, so even with a `coeffs::C`, the stored coefficients may differ term 
-by term. 
+The strings are deep-copied and rebuilt at the maximum site count over `strs`, so every 
+site added to a shorter string carries the identity. Every string stored in `res` therefore 
+explicitly acts on the same number of sites (equal to 
+[`countSites(res)`](@ref `countSites`)). Each string's phase is absorbed into its matching 
+coefficient, so even with a `coeffs::C`, the stored coefficients may differ term by term.
 
 # Pauli-term merging
 Pauli strings that become equal after they are rebuilt and have their phases absorbed are 
@@ -635,14 +633,14 @@ their strings (by `isless(::PauliStr, ::PauliStr)`).
 A `PauliSum` is in the **canonical form** if its strings share a common site count, carry 
 the trivial phase `PhaseFactor(0)` and occur in strictly ascending order under `isless`. 
 The **simplified form** additionally requires every coefficient to be nonzero. These first 
-two constructors returns the canonical form. With `simplification=true` (by default), they 
+two constructors return the canonical form. With `simplification=true` (by default), they 
 also remove terms whose coefficients are zero after merging and conversion to `Complex{T}`, 
 yielding the simplified form. With `simplification=false`, such terms are retained.
 
-The zero-padding invariant of [`PauliStr`](@ref) applies to every string stored by a 
-`PauliSum` regardless of the form of the sum. Therefore, [`isCanonical`](@ref) checks it 
-together with the requested form. On success, [`canonicalize!`](@ref) also restores both 
-the zero-padding invariant along with the canonical form.
+A `PauliSum` is **sanitized** if every string it stores is sanitized. This storage 
+property is independent of the canonical form. All `PauliSum` constructors return 
+sanitized sums. On success, [`canonicalize!`](@ref) sanitizes the sum and restores its 
+canonical form.
 
 !!! note "Overflow checking policy for coefficients of exact numeric types"
     Phase absorption and term merging check for overflow when the accumulation type (during 
@@ -668,14 +666,12 @@ Construct a `PauliSum` with the coefficient of every Pauli string initialized to
 
 Rebuild `h` as a new `PauliSum{T}` with freshly allocated buffers that do not reference the 
 data in `h`. These constructors restore the canonical form and, when `simplification=true`, 
-the simplified form. If the strings have different site counts, they restore zero padding 
-before the rebuilding so that extending a shorter string adds only identities.
+the simplified form.
 
 When `T` is specified, the coefficients are converted to `Complex{T}`. An inexact 
 conversion to an integer throws an `InexactError`. Conversion to a narrower floating-point 
 type may round a coefficient to zero, in which case the term is dropped when 
-`simplification=true`. The same restrictions on `T` apply for those tow constructors as in 
-the first constructor.
+`simplification=true`. The same restrictions on `T` apply as in the first constructor.
 
     PauliSum(f::F, ::Type{T}, h::PauliSum{S}, simplification::Bool=true
              ) where {F<:$AbstractCallable, T<:SignedReal, S<:SignedReal} -> 
@@ -724,8 +720,12 @@ the canonical form before calling this function, resort to [`isCanonical`](@ref)
     Unlike other constructor methods, the retained strings are NOT reconstructed 
     (deep-copied). In other words, the entries in the field `.str` of the returned 
     `res::PauliSum` by this constructor are the same (subset of) `PauliStr` held by 
-    `h.str`. To obtain a canonical `PauliSum` unlinked from `h`, rebuild the filtered 
-    result via `PauliSum(res, simplification)` instead.
+    `h.str`. With either value of `checkForm`, an unsanitized `h` raises an 
+    `ArgumentError` before the first call to `selector`. Setting `checkForm=false` skips 
+    only the canonical-form check. The selector must leave the strings unchanged. If 
+    any retained string is unsanitized after selection, the constructor also throws an 
+    `ArgumentError`. To obtain a canonical-form `PauliSum` independent from `h`, rebuild 
+    the filtered result via `PauliSum(res, simplification)`.
 """
 struct PauliSum{T<:SignedReal} <: DiscreteOperator
     str::Memory{PauliStr}
@@ -1863,9 +1863,10 @@ sites are refilled with the identity, the site count `str.n` is preserved, and t
 `.phase` is left unchanged.
 
 !!! note
-    With `lowToHigh=false`, nonzero padding bits can move into explicit sites. If direct 
-    buffer edits may have set any padding bits, call [`sanitize!(str)`](@ref `sanitize!`) 
-    before shifting. Clearing padding afterward cannot restore those sites.
+    With `lowToHigh=false`, bits outside the explicit sites (i.e., the padding bits) can 
+    move into them. Thus, to avoid unexpected bit shifting for an unsanitized `str`, call 
+    [`sanitize!(str)`](@ref `sanitize!`) before shifting. Sanitizing afterward cannot 
+    restore those sites.
 
 # Examples
 ```jldoctest
@@ -2362,7 +2363,7 @@ end
 
 
 #> Compare site words in lexicographic order, ignoring phases and trailing 
-#> identity sites. Both strings must have zero padding bits (see `sanitize!`).
+#> identity sites. Both strings must be sanitized (see `sanitize!`).
 function cmpSiteWords(a::PauliStr, b::PauliStr)
     for i in 1:max(length(a.x), length(b.x))
         ax = get(a.x, firstindex(a.x)+i-1, zero(UInt))
@@ -2400,10 +2401,9 @@ zero-sum criterion.
 
 # Comparison with the adjoint
 Suppose [`isCanonical(op, true)`](@ref `isCanonical`) returns `true`, so that `op` is in 
-the simplified form and all its strings have zero-padding invariant. If the conjugate of 
-every stored coefficient is representable in `Complex{T}`, `isHermitian(op)` is equivalent 
-to `op == op'`. In particular, both expressions return `false` if any coefficient contains 
-a NaN.
+the simplified form and is sanitized. If the conjugate of every stored coefficient is 
+representable in `Complex{T}`, `isHermitian(op)` is equivalent to `op == op'`. In 
+particular, both expressions return `false` if any coefficient contains a NaN.
 
 If negating the imaginary part of a stored coefficient in `T` would cause integer 
 overflow, `isHermitian(op)` returns `false` for such a simplified sum and `op'` throws 

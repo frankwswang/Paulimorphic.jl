@@ -1441,7 +1441,6 @@ true
 """
 sanitize!(str::PauliStr) = clearPaddingBits!(str, length(str.x), str.n)
 
-
 function clearPaddingBits!(str::PauliStr, iWord::Int, iSite::Int, 
                            iWordMax::Int=length(str.x))
     nSitePerWord = 8 * sizeof(UInt)
@@ -1461,10 +1460,10 @@ function clearPaddingBits!(str::PauliStr, iWord::Int, iSite::Int,
 end
 
 """
-
     sanitize!(h::PauliSum{T}) where {T<:SignedReal} -> PauliSum{T}
 
-Apply `sanitize!` to all the strings stored in `h`.
+Sanitize all strings stored in `h` in place and return `h`. This function preserves the 
+term order and coefficients and does not merge terms. See also [`canonicalize!`](@ref).
 """
 function sanitize!(h::PauliSum)
     foreach(sanitize!, h.str)

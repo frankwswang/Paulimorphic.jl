@@ -1821,7 +1821,8 @@ coefficients are well conditioned. Otherwise, the default `tolerance` is `zero(T
 
 By default (`checkForm=true`), `h` must be in the canonical form (verified via
 [`isCanonical`](@ref)), which the returned sum then inherits. With `checkForm=false`,
-the check is skipped and the returned sum keeps the term order of `h`.
+the canonical-form check is skipped and the returned sum keeps the term order of `h`. In 
+either case `h` must be sanitized or an `ArgumentError` is thrown.
 
 # String ownership
 The retained terms remain in `h`'s order, and the returned sum's coefficients are held in 
@@ -1833,7 +1834,7 @@ function curtail(h::PauliSum{T}, tolerance::Real=(T<:AbstractFloat ? 8eps(T) : z
                  relative::Bool=false, inclusive::Bool=false, checkForm::Bool=true
                  ) where {T<:SignedReal}
     tolerance >= 0 || throw(DomainError(tolerance, "`tolerance` must be non-negative."))
-    checkPauliOpForm(h, checkForm)
+    relative && checkPauliOpForm(h, checkForm)
 
     coeffs = h.coeff
     #> A zero tolerance needs no maximum and avoids multiplying zero by infinity
@@ -1855,7 +1856,7 @@ function curtail(h::PauliSum{T}, tolerance::Real=(T<:AbstractFloat ? 8eps(T) : z
         adaptMul(tolerance, scalar)
     end
 
-    PauliSum(h, false) do term
+    PauliSum(h, checkForm && !relative) do term
         value = evalMagnitude(term.second)
         inclusive ? value >= threshold : value > threshold
     end

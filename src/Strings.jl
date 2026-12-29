@@ -59,8 +59,8 @@ from word `i` to word `i+1`).
         Direct modifications of field `.z` or `.x` of a `PauliStr` that cause its padding 
         bits to be non-zero (i.e, **unsanitizing** `PauliStr`), may lead to unexpected 
         behaviors for functions (e.g., silently return wrong results) relying on the 
-        zero-padding invariant. To rest padding bits to zeros for an unsanitized 
-        `PauliStr`, call [`sanitize!(str)`](@ref `sanitize!`).
+        zero-padding invariant. To restore this invariant for an unsanitized `PauliStr`, 
+        call [`sanitize!(str)`](@ref `sanitize!`).
 
 # Equality
 Two `PauliStr` compare equal under `==` if and only if their corresponding fields compare 
@@ -577,9 +577,9 @@ values of integer ``k`` (``k \\geq 1``).
   `length(.coeff) == length(.str)`.
 
 # Equality
-The operator `==` compares two `PauliSum` by stored strings (`.str`) and the corresponding 
-coefficients (`.str`) values in order. For dictionary keys, `isequal` can be used to 
-additionally distinguishes signed zeros and treats corresponding NaNs as equal.
+The operator `==` compares the stored strings (`.str`) and corresponding coefficients 
+(`.coeff`) of two `PauliSum` in order. For dictionary keys, `isequal` additionally 
+distinguishes signed zeros and treats corresponding NaNs as equal.
 
 !!! info
     For any binary operation that combines two `PauliSum` (or one `PauliStr` and one 
@@ -632,14 +632,17 @@ terms in a constructed `PauliSum` are stored (and indexed) in strictly ascending
 their strings (by `isless(::PauliStr, ::PauliStr)`).
 
 # Canonical form and simplified form
-The internal layout of the `PauliSum` returned by this constructor, where the `PauliStr` 
-corresponding to each term shares a common site count and carries the trivial phase 
-`PhaseFactor(0)` that evaluates to one (via [`evalPhase`](@ref)), combined with the 
-ascending order, is defined as the **canonical form**. Additionally, when 
-`simplification=true` (by default), every term whose coefficient is zero after merging and 
-conversion to `Complex{T}` is removed, so the constructed `PauliSum` is additionally in the 
-**simplified form**: the canonical form free of zero-coefficient terms. When 
-`simplification=false`, such terms are retained.
+A `PauliSum` is in the **canonical form** if its strings share a common site count, carry 
+the trivial phase `PhaseFactor(0)` and occur in strictly ascending order under `isless`. 
+The **simplified form** additionally requires every coefficient to be nonzero. These first 
+two constructors returns the canonical form. With `simplification=true` (by default), they 
+also remove terms whose coefficients are zero after merging and conversion to `Complex{T}`, 
+yielding the simplified form. With `simplification=false`, such terms are retained.
+
+The zero-padding invariant of [`PauliStr`](@ref) applies to every string stored by a 
+`PauliSum` regardless of the form of the sum. Therefore, [`isCanonical`](@ref) checks it 
+together with the requested form. On success, [`canonicalize!`](@ref) also restores both 
+the zero-padding invariant and the canonical form.
 
 !!! note "Overflow checking policy for coefficients of exact numeric types"
     Phase absorption and term merging check for overflow when the accumulation type (during 
@@ -663,14 +666,16 @@ Construct a `PauliSum` with the coefficient of every Pauli string initialized to
     PauliSum(h::PauliSum{T}, simplification::Bool=true) where {T<:SignedReal} -> 
     PauliSum{T}
 
-Rebuild `h` as a new `PauliSum{T}`. The result holds freshly allocated buffers 
-and does not reference any data in `h`. These two constructor signatures can be used to 
-restore the canonical form (and, when `simplification=true`, the simplified form) of any 
-`h`. Particularly, when `T` is specified as the first argument, the coefficients of `h` are 
-represented as `Complex{T}` if possible, otherwise an `InexactError` is thrown upon 
-construction. Thus, narrowing floating-point `T` may round a coefficient to exact zero, 
-which is dropped when `simplification=true`. Again, `T` is subject to the same restriction 
-as in the first initialization method.
+Rebuild `h` as a new `PauliSum{T}` with freshly allocated buffers that do not reference the 
+data in `h`. These constructors restore the canonical form and, when `simplification=true`, 
+the simplified form. If the strings have different site counts, they restore zero padding 
+before the rebuilding so that extending a shorter string adds only identities.
+
+When `T` is specified, the coefficients are converted to `Complex{T}`. An inexact 
+conversion to an integer throws an `InexactError`. Conversion to a narrower floating-point 
+type may round a coefficient to zero, in which case the term is dropped when 
+`simplification=true`. The same restrictions on `T` apply for those tow constructors as in 
+the first constructor.
 
     PauliSum(f::F, ::Type{T}, h::PauliSum{S}, simplification::Bool=true
              ) where {F<:$AbstractCallable, T<:SignedReal, S<:SignedReal} -> 
@@ -683,12 +688,12 @@ component converted to `BigFloat` is rounded once from its exact value.
 
 The argument `simplification` applies the same rule as in the first constructor to 
 determine the final form of the constructed `PauliSum{T}`. The result does not reference 
-any data in `h` and each stored strings are independent copies.
+any data in `h`, and each stored string is an independent copy.
 
 In particular, `PauliSum(identity, T, h)` can behave differently from `PauliSum(T, h)` when 
-conversion and promotion involve. For example, if `h` consists of two copies of the same 
-string with trivial phases and coefficients `0.5`, the former throws an `InexactError` for 
-`T = Int`, while the latter returns a single-term `PauliSum{T}` with coefficient `1`.
+conversion and promotion are involved. For example, if `h` consists of two copies of the 
+same string with trivial phases and coefficients `0.5`, the former throws an `InexactError` 
+for `T = Int`, while the latter returns a single-term `PauliSum{T}` with coefficient `1`.
 
 ```jldoctest
 julia> h = PauliSum([pauli"X", pauli"Z"], [1 + 2im, 3]);

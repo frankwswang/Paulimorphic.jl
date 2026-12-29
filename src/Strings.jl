@@ -642,7 +642,7 @@ yielding the simplified form. With `simplification=false`, such terms are retain
 The zero-padding invariant of [`PauliStr`](@ref) applies to every string stored by a 
 `PauliSum` regardless of the form of the sum. Therefore, [`isCanonical`](@ref) checks it 
 together with the requested form. On success, [`canonicalize!`](@ref) also restores both 
-the zero-padding invariant and the canonical form.
+the zero-padding invariant along with the canonical form.
 
 !!! note "Overflow checking policy for coefficients of exact numeric types"
     Phase absorption and term merging check for overflow when the accumulation type (during 
@@ -1481,9 +1481,12 @@ end
 """
     isCanonical(h::PauliSum, checkSimplification::Bool=false) -> Bool
 
-Return `true` if and only if `h` is in the [canonical form](@ref `PauliSum`) (including the  
-zero-padding invariant requirement for all stored [`PauliStr`](@ref)). With 
-`checkSimplification=true`, every coefficient must also be nonzero.
+Check whether `h` is in the [canonical form](@ref `PauliSum`). If 
+`checkSimplification=true`, this function additionally checks whether `h` is in the 
+simplified form, i.e., the canonical form in which no term has an exactly zero coefficient. 
+The function only returns `true` if all applied checks pass. If `h` contains any 
+unsanitized `PauliStr` (i.e., breaking the zero-padding invariant), an `ArgumentError` is 
+thrown.
 
 If every stored string has zero padding and no coefficient contains a NaN, `isCanonical(h)` 
 is equivalent to `h == PauliSum(h, false)` and `isCanonical(h, true)` to 
@@ -2396,10 +2399,11 @@ gives `false`. An infinite real part after including the phase does not affect t
 zero-sum criterion.
 
 # Comparison with the adjoint
-Suppose `op` is in the simplified form and its strings have no surplus bits (see 
-[`sanitize!`](@ref)). If the conjugate of every stored coefficient is representable in 
-`Complex{T}`, `isHermitian(op)` is equivalent to `op == op'`. In particular, both 
-expressions return `false` if any coefficient contains a NaN.
+Suppose [`isCanonical(op, true)`](@ref `isCanonical`) returns `true`, so that `op` is in 
+the simplified form and all its strings have zero-padding invariant. If the conjugate of 
+every stored coefficient is representable in `Complex{T}`, `isHermitian(op)` is equivalent 
+to `op == op'`. In particular, both expressions return `false` if any coefficient contains 
+a NaN.
 
 If negating the imaginary part of a stored coefficient in `T` would cause integer 
 overflow, `isHermitian(op)` returns `false` for such a simplified sum and `op'` throws 

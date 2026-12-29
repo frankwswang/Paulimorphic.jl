@@ -1268,11 +1268,11 @@ For a fixed-width signed integer type `S`, conjugation throws an `OverflowError`
 the numerator of a stored imaginary part equals `typemin(S)`.
 
 # Comparison with the adjoint
-Suppose `h` is in the simplified form and its strings have no surplus bits (see 
-[`sanitize!`](@ref)). If the conjugate of every stored coefficient is representable in 
-`Complex{T}`, `h == h'` is equivalent to [`isHermitian(h)`](@ref `isHermitian`). If, in 
-addition, no coefficient contains a NaN, the adjoint is an involution under `==`, i.e., 
-`(h')' == h`.
+Suppose [`isCanonical(h, true)`](@ref `isCanonical`) returns `true`, so that `h` is in the 
+simplified form and all its strings have zero-padding invariant. If the conjugate of every 
+stored coefficient is representable in `Complex{T}`, `h == h'` is equivalent to 
+[`isHermitian(h)`](@ref `isHermitian`). If, in addition, no coefficient contains a NaN, the 
+adjoint is an involution under `==`, i.e., `(h')' == h`.
 
 # Examples
 ```jldoctest

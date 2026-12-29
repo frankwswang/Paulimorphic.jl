@@ -102,6 +102,14 @@ end
     @test mul(Int, dirty, 0.5) == PauliSum([pauli"I"], 1)
     @test mul(Int, dirty, negRea) == PauliSum([pauli"I"], -2)
 
+    #> A narrower result must still merge equal strings before conversion.
+    f = PauliSum(strs, [1.5, 0.5])
+    f.str[end].x[begin] = UInt(2)
+    before = deepcopy(f)
+    @test mul(Int, f, 1.0) == PauliSum([pauli"I"], 2)
+    @test mul(Int, f, negImg) == PauliSum([pauli"I"], -2im)
+    @test f == before
+
     #> Scalar multiplication can leave distinct terms whose stored values round to zero.
     tiny = PauliSum(strs, [2.0^-151, 1.0])
     @test mul(Float32, tiny, 1.0) == PauliSum(Float32, [pauli"X"])

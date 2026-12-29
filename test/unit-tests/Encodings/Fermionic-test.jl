@@ -205,6 +205,11 @@ end
 end
 
 @testset "checkDiracEnc" begin
+    dirty = toDiracEnc(genJordanWignerEnc(1))
+    first(first(dirty.first).str).z[end] |= UInt(2)
+    @test !checkDiracEnc(dirty)
+    @test_throws ArgumentError checkDiracEnc(dirty, true)
+
     #> Check (Majorana) fermionic-encoding generators
     for gen in (genJordanWignerEnc, genParityEnc, genBravyiKitaevEnc), n in 1:3
         mEnc = gen(n)

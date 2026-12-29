@@ -304,6 +304,72 @@ end
     @test_throws DomainError indexSite(PauliStr(0), 1)
 end
 
+@testset "Zero padding in constructors" begin
+    w = 8sizeof(UInt)
+    for n in (0, 1, w-1, w, w+1, 2w, 2w+1)
+        src = PauliStr(n, symY, negImg)
+        if !iszero(n % w)
+            src.x[end] = src.z[end] = typemax(UInt)
+        end
+        before = deepcopy(src)
+        for m in (0, max(0, n-1), n, n+1, 2w, 3w+1)
+            ref = PauliStr([i <= n ? symY : symI for i in 1:m], posImg)
+            dst = PauliStr(src, UInt(m), posImg)
+            @test dst == ref && dst !== src
+            if m > 0
+                @test dst.x !== src.x && dst.z !== src.z
+            end
+        end
+        @test PauliStr(src) == PauliStr(n, symY, negImg)
+        @test src == before
+    end
+
+    #> A padding bit must not become an X on the second site or conceal a merge.
+    x = pauli"X"
+    x.x[end] |= UInt(2)
+    strs = [x, pauli"XI"]
+    @test PauliStr(x, 2) == pauli"XI"
+    @test PauliStr(x.x, x.z, posRea, 2) == pauli"XX"
+    @test PauliSum(Int, strs) == PauliSum([pauli"XI"], 2)
+    @test PauliSum(strs, [1, 2]) == PauliSum([pauli"XI"], 3)
+    @test PauliSum(Float32, strs, 2) == PauliSum([pauli"XI"], 4.0f0)
+    @test PauliSum(strs, [1, -1]) == PauliSum(Int)
+    @test PauliSum(strs, [1, -1], false) == PauliSum([pauli"XI"], 0, false)
+
+    h = PauliSum([pauli"XI", pauli"XX"], [2, 1])
+    h.str[end] = x
+    before = deepcopy(h)
+    @test PauliSum(h) == PauliSum([pauli"XI"], 3)
+    @test PauliSum(Float32, h, false) == PauliSum([pauli"XI"], 3.0f0)
+    @test PauliSum(identity, Int, h) == PauliSum([pauli"XI"], 3)
+    @test h == before && last(h.str) === x && only(x.x) == UInt(3)
+
+    #> A selector cannot repair shared strings without modifying the input.
+    h = PauliSum([pauli"I", pauli"X"], [1, 2])
+    last(h.str).z[end] |= UInt(2)
+    before = deepcopy(h)
+    for check in (false, true)
+        calls = Ref(0)
+        @test_throws ArgumentError PauliSum(h, check) do term
+            calls[] += 1
+            term.second == 1
+        end
+        @test iszero(calls[]) && h == before
+        @test_throws ArgumentError PauliSum(_->true, h, check)
+        @test_throws ArgumentError PauliSum(_->false, h, check)
+        @test_throws ArgumentError curtail(h, 3; checkForm=check)
+
+        clean = PauliSum([pauli"I", pauli"X"], [1, 2])
+        @test_throws ArgumentError PauliSum(clean, check) do p
+            p.second == 2 && (first(clean.str).x[end] |= UInt(2))
+            true
+        end
+    end
+    sanitize!(h)
+    r = PauliSum(p->p.second == 1, h, false)
+    @test only(r.str) === first(h.str) && only(r.coeff) == 1
+end
+
 @testset "PauliSum with a coefficient map" begin
     h = PauliSum([pauli"I", pauli"X"], [1 + 2im, 3])
     seen = Complex{Int}[]
@@ -646,6 +712,12 @@ end
     hn.str[begin+1] = pauli"XI"
     @test !isCanonical(hn) && issorted(hn.str)
     @test hn != PauliSum(hn, false)
+
+    #> Skipping sanitization preserves every form check on sanitized inputs.
+    for op in (PauliSum(Int), h, h0, hp, ho, hd, hn)
+        @test isCanonical(op; checkSanitization=false) == isCanonical(op)
+        @test isCanonical(op, true; checkSanitization=false) == isCanonical(op, true)
+    end
 end
 
 @testset "canonicalize!" begin
@@ -701,6 +773,7 @@ end
     w = 8sizeof(UInt)
     for n in (0, 1, w-1, w, w+1, 2w, 2w+1)
         h = PauliSum([PauliStr(n, symY)], 1)
+        @test isCanonical(h, true; checkSanitization=false)
         @test isCanonical(h, true)
         @test canonicalize!(h) === h && only(h.str) == PauliStr(n, symY)
         iszero(n % w) && continue
@@ -709,12 +782,26 @@ end
         for bits in (str.x, str.z)
             bits[end] |= one(UInt) << (n % w)
             before = deepcopy(h)
-            @test !isCanonical(h) && !isCanonical(h, true)
+            @test_throws ArgumentError isCanonical(h)
+            @test_throws ArgumentError isCanonical(h, true)
+            #> The opt-out skips validation. Its Boolean value is unspecified here.
+            @test isCanonical(h; checkSanitization=false) isa Bool
             @test_throws ArgumentError sumCoeffs(h)
             @test h == before
             @test canonicalize!(h) === h && isCanonical(h, true)
             @test only(h.str) === str && str == PauliStr(n, symY)
         end
+    end
+
+    #> Report the first unsanitized string, including at or after a form violation.
+    for k in 1:3
+        h = PauliSum([pauli"Z", pauli"X", pauli"Y"], [1, 2, 3])
+        first(h.str).phase = negRea
+        h.str[begin+k-1].x[end] |= UInt(2)
+        last(h.str).z[end] |= UInt(2)
+        @test_throws "String $k in `h` is unsanitized." isCanonical(h)
+        @test_throws ArgumentError isCanonical(h, true; checkSanitization=true)
+        @test !isCanonical(sanitize!(h); checkSanitization=false)
     end
 
     #> Nonzero padding distorts the order by weight. Retain zero terms and the original 
@@ -735,15 +822,17 @@ end
         h = PauliSum([x, z], [2, 3])
         h.str[begin] = PauliStr(x)
         last(h.str).z[end] |= UInt(2)
-        @test !isCanonical(h)
         for phase in (posRea, negImg)
             first(h.str).phase = phase
+            @test_throws ArgumentError isCanonical(h)
+            @test_throws ArgumentError isCanonical(h, true)
             before, refs = deepcopy(h), copy(h.str)
             @test_throws ArgumentError canonicalize!(h)
             @test isequal(h, before) && all(h.str .=== refs)
         end
 
         h.str[begin] = PauliStr(n+1)
+        @test_throws ArgumentError isCanonical(h)
         before = deepcopy(h)
         @test_throws ArgumentError canonicalize!(h)
         @test isequal(h, before)

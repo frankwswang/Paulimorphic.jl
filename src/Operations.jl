@@ -711,7 +711,7 @@ function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool
         #> Exact scaling commutes with phase absorption and term merging. A fractional 
         #> product can become integral when combined with another term.
         product = genDyadicMultiplier(T, m, k)
-        if isCanonical(h)
+        if proveCanonical(h)
             return PauliSum(product, T, h, simplification)
         end
         merged = PauliSum(BigInt, map(PauliStr, h.str), h.coeff, false)
@@ -723,7 +723,7 @@ function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool
     scale(x) = adaptMul(convertFactor(tempC, x), tempCoeff)
     #> A mapped constructor converts each value before merging. Defer narrowing 
     #> when phases or duplicate strings may still change the result.
-    if tempC === Complex{T} || isCanonical(h)
+    if tempC === Complex{T} || proveCanonical(h)
         return PauliSum(scale, T, h, simplification)
     end
     PauliSum(T, map(PauliStr, h.str), map(scale, h.coeff), simplification)
@@ -758,7 +758,7 @@ function mul(::Type{T}, h::PauliSum{T1}, phase::PhaseFactor, simplification::Boo
     checkCoreDataTypeForPauliSum(T)
     tempC = extendType(T, Complex{T1})
     rotate(c) = applyPhase(accurateConvert(tempC, c), phase)
-    if tempC === Complex{T} || isCanonical(h)
+    if tempC === Complex{T} || proveCanonical(h)
         return PauliSum(rotate, T, h, simplification)
     end
     PauliSum(T, map(PauliStr, h.str), map(rotate, h.coeff), simplification)
@@ -1157,7 +1157,7 @@ function formatAdjointOperand(::Type{T}, op::PauliStrOrSum) where {T<:SignedReal
     end
     S = real(eltype(op.coeff))
     S <: AbstractFloat && (return toExactCanonicalForm(op, true))
-    if isCanonical(op)
+    if proveCanonical(op)
         h = any(iszero, op.coeff) ? PauliSum(p->!iszero(p.second), op, false) : op
         return true => h
     end
@@ -1259,8 +1259,8 @@ the numerator of a stored imaginary part equals `typemin(S)`.
 
 # Comparison with the adjoint
 Suppose [`isCanonical(h, true)`](@ref `isCanonical`) returns `true`, so that `h` is in the 
-simplified form and all its strings have zero-padding invariant. If the conjugate of every 
-stored coefficient is representable in `Complex{T}`, `h == h'` is equivalent to 
+simplified form and is sanitized. If the conjugate of every stored coefficient is 
+representable in `Complex{T}`, `h == h'` is equivalent to 
 [`isHermitian(h)`](@ref `isHermitian`). If, in addition, no coefficient contains a NaN, the 
 adjoint is an involution under `==`, i.e., `(h')' == h`.
 

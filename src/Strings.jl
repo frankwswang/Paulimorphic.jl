@@ -1630,11 +1630,11 @@ end
 """
     canonicalize!(h::PauliSum) -> PauliSum
 
-Restore the [canonical form](@ref `PauliSum`) of `h` (with zero-padding invariant of each 
-stored [`PauliStr`](@ref)) in place. Absorb each phase into the corresponding coefficient 
-and sort the terms by their strings. Each string retains its explicit sites and site count. 
-All terms are retained, including those with zero coefficients. On success the function 
-returns `h` and [`isCanonical(h)`](@ref `isCanonical`) returns `true`.
+Sanitize `h` and restore its [canonical form](@ref `PauliSum`) in place. Absorb each 
+phase into the corresponding coefficient and sort the terms by their strings. Each 
+string retains its explicit sites and site count. All terms are retained, including 
+those with zero coefficients. On success the function returns `h` and 
+[`isCanonical(h)`](@ref `isCanonical`) returns `true`.
 
 If the strings have different site counts or two strings agree on every explicit site 
 regardless of phase and padding, the function throws an `ArgumentError` before changing 
@@ -1650,18 +1650,19 @@ julia> h = PauliSum([pauli"X"], 1);
 julia> only(h.str).z[end] |= UInt(2);
 
 julia> isCanonical(h)
-false
+ERROR: ArgumentError: String 1 in `h` is unsanitized.
+[...]
 
 julia> canonicalize!(h) === h && isCanonical(h) && only(h.str) == pauli"X"
 true
 ```
 """
 function canonicalize!(h::PauliSum)
-    isCanonical(h) && (return h)
+    proveCanonical(h) && (return h)
     strs, coeffs = h.str, h.coeff
     if !allEqualSiteCounts(strs)
         throw(ArgumentError("The strings of `h` have different site counts. Rebuild "*
-                            "via `PauliSum(map(PauliStr, h.str), h.coeff, false)`."))
+                            "via `PauliSum(h, false)`."))
     end
 
     #> Check for duplicates without mutating the input. Phase is the last sort key, 
@@ -1678,6 +1679,12 @@ function canonicalize!(h::PauliSum)
     copyto!(strs, strs[scope])
     copyto!(coeffs, coeffs[scope])
     h
+end
+
+#> Internal canonical-form and sanitization check without throwing
+function proveCanonical(h::PauliSum, checkSimplification::Bool=false)
+    (countCanonicalPrefix((str, i)->isSanitized(str), h.str) == length(h.str)) && 
+    (!checkSimplification || all(!iszero, h.coeff))
 end
 
 
@@ -1706,7 +1713,7 @@ end
 
 #> Lazy canonicalization that potentially references the `PauliStr` stored in `h`
 function lazyCanonicalize(h::PauliSum, simplification::Bool=false)
-    isCanonical(h, simplification) && (return h)
+    proveCanonical(h, simplification) && (return h)
     strs = sanitize(h.str)
     if strs === h.str && all(str->str.phase == posRea, strs) &&
        allEqualSiteCounts(strs) && !(simplification && any(iszero, h.coeff))

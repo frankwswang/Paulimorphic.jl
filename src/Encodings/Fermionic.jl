@@ -525,7 +525,7 @@ function checkDiracEnc(enc::PairwiseSumEnc, explicitError::Bool=false;
                        strRestricted::Bool=false)::Bool
     for (str, sec) in zip((:first, :second), enc)
         for (i, op) in enumerate(sec)
-            if !isCanonical(op, false)
+            if !proveCanonical(op)
                 if explicitError
                     throw(ArgumentError("The $i-th operator in `enc.$str` is not in the "*
                                         "canonical form."))

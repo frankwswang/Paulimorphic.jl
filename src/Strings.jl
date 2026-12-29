@@ -37,8 +37,7 @@ absorbed into the result's `.phase`.
 With `w = 8 * sizeof(UInt)` bits per word (entry of bit-packed `Memory{UInt}`), the 
 `k`-th (1-based) site of every `PauliStr` occupies the `(k - 1) % w`-th bit of word 
 `cld(k, w)` in each buffer, least-significant bit first (i.e., right-to-left in each word, 
-from `i`-th word to `i+1`-th word). Bits past site `n` in the final word are zero by 
-construction.
+from word `i` to word `i+1`).
 
 # Properties
 - `.x::Memory{UInt}`: ``x``-component buffer, where bit `k` is set to ``1`` iff 
@@ -49,10 +48,23 @@ construction.
   four overall phase coefficients.
 - `.n::Int`: the number of sites (i.e., the "site count") the string explicitly acts on. 
 
+!!! note "Zero-padding invariant"
+    In both buffers of `str::PauliStr` returned by the constructors below, all bits beyond 
+    site `str.n` (i.e, the padding bits) are zero. No functions or operations in 
+    Paulimorphic change the padding bits at zeros to ones. Consequently, unless documented 
+    otherwise, operations on `PauliStr` or objects containing them assume this zero-padding 
+    invariant.
+
+    !!! warning
+        Direct modifications of field `.z` or `.x` of a `PauliStr` that cause its padding 
+        bits to be non-zero (i.e, **unsanitizing** `PauliStr`), may lead to unexpected 
+        behaviors for functions (e.g., silently return wrong results) relying on the 
+        zero-padding invariant. To rest padding bits to zeros for an unsanitized 
+        `PauliStr`, call [`sanitize!(str)`](@ref `sanitize!`).
+
 # Equality
-The operator `==` compares two `PauliStr` and equate them only when all of their respective 
-properties are equal (verified by `isequal`). `isequal(::PauliStr, ::PauliStr)` falls back 
-to calling this `==` method.
+Two `PauliStr` compare equal under `==` if and only if their corresponding fields compare 
+equal under `isequal`. `isequal(::PauliStr, ::PauliStr)` falls back to this `==` method.
 
 !!! info
     Any binary operation that combines two `PauliStr` explicitly acting on different 
@@ -73,10 +85,6 @@ to calling this `==` method.
     `==`, and correspondingly `hash` and `isless`) to another zero-site `PauliStr` carrying 
     the same phase, and NOT to an explicit all-identity string on `.n > 0` sites, even 
     though the two act identically under the padding convention.
-
-!!! warning
-    Direct modifications of field `.z` or `.x` that cause bits above site `.n` to become 
-    non-zero may lead to unexpected behaviors.
 
 ≡≡≡ Constructors ≡≡≡
 

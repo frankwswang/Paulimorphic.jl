@@ -1446,6 +1446,37 @@ function sanitize!(str::PauliStr)
     str
 end
 
+"""
+
+    sanitize!(h::PauliSum{T}) where {T<:SignedReal} -> PauliSum{T}
+
+Apply `sanitize!` to all the strings stored in `h`.
+"""
+function sanitize!(h::PauliSum)
+    foreach(sanitize!, h.str)
+    h
+end
+
+
+function isSanitized(op::PauliStr)
+    remSites = countSites(op) & (8sizeof(UInt) - 1)
+    #> A zero-site string and a string ending at a word boundary have no padding
+    iszero(remSites) || iszero((last(op.x) | last(op.z)) >> remSites)
+end
+
+#> A read-only buffer for comparisons and rebuilding. Copy only strings with nonzero 
+#> padding, at their original site counts so that no padding bit becomes a site.
+function sanitize(strs::Memory{PauliStr})
+    clean = strs
+    for (i, str) in enumerate(strs)
+        isSanitized(str) && continue
+        clean === strs && (clean = copy(strs)) #> Only make a copy when needing to sanitize
+        clean[begin+i-1] = PauliStr(str)
+    end
+    clean
+end
+
+
 
 """
     isCanonical(h::PauliSum, checkSimplification::Bool=false) -> Bool

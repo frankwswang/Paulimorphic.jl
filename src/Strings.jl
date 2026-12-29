@@ -1492,16 +1492,24 @@ end
 
 
 """
-    isCanonical(h::PauliSum, checkSimplification::Bool=false) -> Bool
+    isCanonical(h::PauliSum, checkSimplification::Bool=false; 
+                checkSanitization::Bool=true) -> Bool
 
-Check whether `h` is in the [canonical form](@ref `PauliSum`). If 
-`checkSimplification=true`, this function additionally checks whether `h` is in the 
-simplified form, i.e., the canonical form in which no term has an exactly zero coefficient. 
-The function only returns `true` if all applied checks pass. If `h` contains any 
-unsanitized `PauliStr` (i.e., breaking the zero-padding invariant), an `ArgumentError` is 
-thrown.
+Return `true` if `h` is in the [canonical form](@ref `PauliSum`), and `false` otherwise. 
+With `checkSimplification=true`, every coefficient must also be nonzero.
 
-If every stored string has zero padding and no coefficient contains a NaN, `isCanonical(h)` 
+With `checkSanitization=true` (the default), an unsanitized `PauliStr` in `h` causes an 
+`ArgumentError`, even if another term already rules out the requested form. With 
+`checkSanitization=false`, the function skips this check and can return `false` at the 
+first violation of the canonical form.
+
+!!! warning
+    Set `checkSanitization=false` only if every `PauliStr` in `h` is guaranteed to be 
+    sanitized. Otherwise, nonzero padding can change the apparent weights or order of the 
+    strings and hide duplicates. The result can be a false positive or a false negative. If 
+    in doubt, keep the default or call [`sanitize!(h)`](@ref `sanitize!`) first.
+
+If `h` is sanitized and no coefficient contains a NaN, `isCanonical(h)` 
 is equivalent to `h == PauliSum(h, false)` and `isCanonical(h, true)` to 
 `h == PauliSum(h)`, provided the respective constructors succeed.
 
@@ -1517,32 +1525,64 @@ julia> h2 = PauliSum([pauli"XXIX", pauli"XXIX"], [3, -3], false);
 julia> isCanonical(h2) && !isCanonical(h2, true)
 true
 
+julia> isCanonical(h2, true; checkSanitization=false)
+false
+
 julia> h2 == PauliSum(h2, false) && h2 != PauliSum(h2)
 true
 ```
 """
-function isCanonical(h::PauliSum, checkSimplification::Bool=false)::Bool
+function isCanonical(h::PauliSum, checkSimplification::Bool=false; 
+                     checkSanitization::Bool=true)::Bool
+    function checkString(str::PauliStr, i::Int)
+        isSanitized(str) || throw(ArgumentError("String $i in `h` is unsanitized."))
+    end
+
     strs = h.str
-    isempty(strs) && (return true)
+    n = if checkSanitization
+        countCanonicalPrefix(checkString, strs)
+    else
+        countCanonicalPrefix(Returns(true), strs)
+    end
+
+    nStr = length(strs)
+    if n == nStr
+        return (!checkSimplification || all(!iszero, h.coeff))
+    end
+
+    #> `n+1 <= nStr` strings passed the sanitization check before failing the form check
+    if checkSanitization
+        for i in (n+2):nStr
+            checkString(strs[begin+i-1], i)
+        end
+    end
+
+    false
+end
+
+#> Count consecutive strings passing both the supplied `check` and the canonical order
+function countCanonicalPrefix(check::F, strs::Memory{PauliStr}) where {F}
+    isempty(strs) && (return 0)
     prevStr = first(strs)
     nSite = countSites(prevStr)
     prevWeight = -1 #> Strictly below the weight of any string, including the identity
 
     for (i, str) in enumerate(strs)
-        str.phase == posRea && countSites(str) == nSite || (return false)
-        if !isSanitized(str)
-            throw(ArgumentError("The $i-th string in `h` has no zero-padding invariant."))
+        if !(check(str, i) && str.phase == posRea && countSites(str) == nSite)
+            return (i - 1)
         end
-        isone(length(strs)) && break
-
-        #> Reuse each weight in the next comparison under the order of `isless`
-        weight = countWeight(str)
-        weight < prevWeight && (return false)
-        weight == prevWeight && !directOrderPauliStr(prevStr, str) && (return false)
-        prevStr, prevWeight = str, weight
+        if !isone(length(strs))
+            #> Reuse each weight in the next comparison under the order of `isless`
+            weight = countWeight(str)
+            weight < prevWeight && (return (i-1))
+            if weight == prevWeight && !directOrderPauliStr(prevStr, str)
+                return (i - 1)
+            end
+            prevStr, prevWeight = str, weight
+        end
     end
 
-    checkSimplification ? all(!iszero, h.coeff) : true
+    length(strs)
 end
 
 

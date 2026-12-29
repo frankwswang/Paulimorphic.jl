@@ -1512,9 +1512,11 @@ function isCanonical(h::PauliSum, checkSimplification::Bool=false)::Bool
     nSite = countSites(prevStr)
     prevWeight = -1 #> Strictly below the weight of any string, including the identity
 
-    for str in strs
+    for (i, str) in enumerate(strs)
         str.phase == posRea && countSites(str) == nSite || (return false)
-        isSanitized(str) || (return false)
+        if !isSanitized(str)
+            throw(ArgumentError("The $i-th string in `h` has no zero-padding invariant."))
+        end
         isone(length(strs)) && break
 
         #> Reuse each weight in the next comparison under the order of `isless`
@@ -1526,14 +1528,6 @@ function isCanonical(h::PauliSum, checkSimplification::Bool=false)::Bool
 
     checkSimplification ? all(!iszero, h.coeff) : true
 end
-
-
-function isSanitized(str::PauliStr)
-    remSites = countSites(str) & (8sizeof(UInt) - 1)
-    #> A zero-site string and a string ending at a word boundary have no padding
-    iszero(remSites) || iszero((str.x[end] | str.z[end]) >> remSites)
-end
-
 
 
 #> Validate the canonical (or simplified) form of `h` on behalf of its caller

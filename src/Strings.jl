@@ -718,19 +718,18 @@ terms (when input as a `Pair`) for which it returns `true`. This constructor res
 term order of `h` and performs no phase absorption, merging, or re-sorting. Consequently, 
 if `h` is in the canonical form (or the simplified form), so is the result, as a 
 subsequence formed by the retained strings remains strictly ascending. By default 
-(`checkForm=true`), `h` is required to be in the canonical form. To check whether `h` is in 
-the canonical form before calling this function, resort to [`isCanonical`](@ref).
+(`checkForm=true`), `h` is required to be in the canonical form (and sanitized). To check 
+whether `h` is in the canonical form before calling this function, resort to 
+[`isCanonical`](@ref).
 
 !!! warning
     Unlike other constructor methods, the retained strings are NOT reconstructed 
     (deep-copied). In other words, the entries in the field `.str` of the returned 
     `res::PauliSum` by this constructor are the same (subset of) `PauliStr` held by 
-    `h.str`. With either value of `checkForm`, an unsanitized `h` raises an 
-    `ArgumentError` before the first call to `selector`. Setting `checkForm=false` skips 
-    only the canonical-form check. The selector must leave the strings unchanged. If 
-    any retained string is unsanitized after selection, the constructor also throws an 
-    `ArgumentError`. To obtain a canonical-form `PauliSum` independent from `h`, rebuild 
-    the filtered result via `PauliSum(res, simplification)`.
+    `h.str`. With either value of `checkForm`, if any retained string is unsanitized after 
+    selection, the constructor still throws an `ArgumentError`. To obtain a canonical-form 
+    `PauliSum` independent from `h`, rebuild the filtered result via 
+    `PauliSum(res, simplification)`.
 """
 struct PauliSum{T<:SignedReal} <: DiscreteOperator
     str::Memory{PauliStr}
@@ -743,7 +742,8 @@ struct PauliSum{T<:SignedReal} <: DiscreteOperator
         strs = map(PauliStr, h.str)
         coeffs = Memory{Complex{T}}(undef, nStr)
 
-        if !isCanonical(new{S}(strs, h.coeff))
+        #> The PauliStr constructor has already sanitized each private copy
+        if !isCanonical(new{S}(strs, h.coeff); checkSanitization=false)
             for (i, c) in enumerate(h.coeff)
                 coeffs[begin+i-1] = accurateConvert(Complex{T}, f(c))
             end
@@ -765,12 +765,33 @@ struct PauliSum{T<:SignedReal} <: DiscreteOperator
 
     function PauliSum(selector::F, h::PauliSum{T}, checkForm::Bool=true
                       ) where {F<:AbstractCallable, T<:SignedReal}
-        checkPauliOpForm(h, checkForm)
+         checkPauliOpForm(h, checkForm)
+
         s = h.str
         c = h.coeff
-        indices = findall(i->selector(s[begin+i-1] => c[begin+i-1]), 1:countStrings(h))
-        sKept = s[(indices .+= ( firstindex(s) - 1             ))]
-        cKept = c[(indices .+= ( firstindex(c) - firstindex(s) ))]
+        flags = Memory{Bool}(undef, length(s))
+        nKept = 0
+        for (j, (str, coeff)) in enumerate(zip(s, c))
+            keep = selector(str => coeff)::Bool
+            flags[begin+j-1] = keep
+            nKept += keep
+        end
+
+        #> A later selector call can invalidate an earlier retained string
+        sKept = Memory{PauliStr}(undef, nKept)
+        cKept = Memory{Complex{T}}(undef, nKept)
+        i = 0
+        for (j, keep) in enumerate(flags)
+            keep || continue
+            i += 1
+            str = s[begin+j-1]
+            if !isSanitized(str)
+                throw(ArgumentError("String $j in `h` is unsanitized after selection."))
+            end
+            sKept[begin+i-1] = str
+            cKept[begin+i-1] = c[begin+j-1]
+        end
+
         new{T}(sKept, cKept)
     end
 
@@ -1589,7 +1610,7 @@ end
 #> Validate the canonical (or simplified) form of `h` on behalf of its caller
 function checkPauliOpForm(h::PauliSum, checkForm::Bool=true; 
                           checkSimplification::Bool=false)
-    if checkForm && !isCanonical(h, checkSimplification)
+    if checkForm && !isCanonical(h, checkSimplification) #> Throw for unsanitized strings
         errText1, errText2 = if checkSimplification
             ("simplified", 
              "simplify `h` first using a `PauliSum` constructor with `simplification=true`")

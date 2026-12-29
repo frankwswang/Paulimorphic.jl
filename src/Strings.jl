@@ -1450,14 +1450,13 @@ end
 """
     isCanonical(h::PauliSum, checkSimplification::Bool=false) -> Bool
 
-Check whether `h` is in the [canonical form](@ref `PauliSum`). If 
-`checkSimplification=true`, this function additionally checks whether `h` is in the 
-simplified form, i.e., the canonical form in which no term has an exactly zero coefficient. 
-The function only returns `true` if all applied checks pass.
+Return `true` if and only if `h` is in the [canonical form](@ref `PauliSum`) (including the  
+zero-padding invariant requirement for all stored [`PauliStr`](@ref)). With 
+`checkSimplification=true`, every coefficient must also be nonzero.
 
-For any `h` whose strings hold no surplus bits (see [`sanitize!`](@ref)) and whose 
-coefficients hold no `NaN`, `isCanonical(h)` is equivalent to `h == PauliSum(h, false)`, 
-and `isCanonical(h, true)` is equivalent to `h == PauliSum(h)`.
+If every stored string has zero padding and no coefficient contains a NaN, `isCanonical(h)` 
+is equivalent to `h == PauliSum(h, false)` and `isCanonical(h, true)` to 
+`h == PauliSum(h)`, provided the respective constructors succeed.
 
 # Examples
 ```jldoctest
@@ -1477,16 +1476,33 @@ true
 """
 function isCanonical(h::PauliSum, checkSimplification::Bool=false)::Bool
     strs = h.str
-    (iszero∘countStrings)(h) && (return true)
-    nSite = (countSites∘first)(strs)
+    isempty(strs) && (return true)
+    prevStr = first(strs)
+    nSite = countSites(prevStr)
+    prevWeight = -1 #> Strictly below the weight of any string, including the identity
 
-    for (i, str) in enumerate(strs)
-        (isequal(posRea, str.phase) && countSites(str) == nSite) || (return false)
-        i > 1 && !isless(strs[begin+i-2], str) && (return false)
+    for str in strs
+        str.phase == posRea && countSites(str) == nSite || (return false)
+        isSanitized(str) || (return false)
+        isone(length(strs)) && break
+
+        #> Reuse each weight in the next comparison under the order of `isless`
+        weight = countWeight(str)
+        weight < prevWeight && (return false)
+        weight == prevWeight && !directOrderPauliStr(prevStr, str) && (return false)
+        prevStr, prevWeight = str, weight
     end
 
     checkSimplification ? all(!iszero, h.coeff) : true
 end
+
+
+function isSanitized(str::PauliStr)
+    remSites = countSites(str) & (8sizeof(UInt) - 1)
+    #> A zero-site string and a string ending at a word boundary have no padding
+    iszero(remSites) || iszero((str.x[end] | str.z[end]) >> remSites)
+end
+
 
 
 #> Validate the canonical (or simplified) form of `h` on behalf of its caller

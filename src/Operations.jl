@@ -665,16 +665,6 @@ end
 mul(h1::PauliSum, h2::PauliSum, simplification::Bool=true) = 
 mul(promoteCoreType(h1, h2), h1, h2, simplification)
 
-#> Test whether each stored coefficient is already attached to its final string.
-#> Clearing surplus bits during construction can otherwise create duplicates.
-function isSanitizedCanonical(h::PauliSum)
-    isCanonical(h) || (return false)
-    isempty(h.str) && (return true)
-    r = countSites(first(h.str)) % (8 * sizeof(UInt))
-    iszero(r) || all(s -> iszero((s.x[end] | s.z[end]) >> r), h.str)
-end
-
-
 """
     mul(::Type{T}, h::PauliSum{T1}, coeff::Union{T2, Complex{T2}}, simplification::Bool=true
         ) where {T<:SignedReal, T1<:SignedReal, T2<:SignedReal} -> 
@@ -721,7 +711,7 @@ function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool
         #> Exact scaling commutes with phase absorption and term merging. A fractional 
         #> product can become integral when combined with another term.
         product = genDyadicMultiplier(T, m, k)
-        if isSanitizedCanonical(h)
+        if isCanonical(h)
             return PauliSum(product, T, h, simplification)
         end
         merged = PauliSum(BigInt, map(PauliStr, h.str), h.coeff, false)
@@ -733,7 +723,7 @@ function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool
     scale(x) = adaptMul(convertFactor(tempC, x), tempCoeff)
     #> A mapped constructor converts each value before merging. Defer narrowing 
     #> when phases or duplicate strings may still change the result.
-    if tempC === Complex{T} || isSanitizedCanonical(h)
+    if tempC === Complex{T} || isCanonical(h)
         return PauliSum(scale, T, h, simplification)
     end
     PauliSum(T, map(PauliStr, h.str), map(scale, h.coeff), simplification)
@@ -768,7 +758,7 @@ function mul(::Type{T}, h::PauliSum{T1}, phase::PhaseFactor, simplification::Boo
     checkCoreDataTypeForPauliSum(T)
     tempC = extendType(T, Complex{T1})
     rotate(c) = applyPhase(accurateConvert(tempC, c), phase)
-    if tempC === Complex{T} || isSanitizedCanonical(h)
+    if tempC === Complex{T} || isCanonical(h)
         return PauliSum(rotate, T, h, simplification)
     end
     PauliSum(T, map(PauliStr, h.str), map(rotate, h.coeff), simplification)

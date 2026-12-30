@@ -22,13 +22,17 @@ partitioning it into mutually commuting groups.
 This method also supports returning an approximate frustration graph through the optional 
 argument `edgeThreshold::Real`. Specifically, an edge `(i, j)` is included in `edges` only 
 if the `i`-th and `j`-th `PauliStr` in `vertices` anticommute *and* the magnitude of their 
-coefficient product `c_ij` as the edge weight passes a non-negative `edgeThreshold`:
+coefficient product exceeds `edgeThreshold` (or equals it when `inclusive=true`).
 
-    $(evalMagnitude|>repr)(c_ij) >  edgeThreshold    # `inclusive == false`
-    $(evalMagnitude|>repr)(c_ij) >= edgeThreshold    # `inclusive == true`
+For a finite product, the comparison uses its stored real and imaginary components 
+without rounding its magnitude. For anticommuting strings this magnitude is half the 
+normalized Frobenius norm of the commutator of the two terms. With `inclusive=false`, 
+the edge is present exactly when [`checkCommute`](@ref) returns `false` with 
+`normTolerance=edgeThreshold`, provided the coefficient checks succeed. For non-finite 
+products the comparison uses [`$(evalMagnitude|>repr)`](@ref).
 
 A negative or NaN `edgeThreshold` raises an `ArgumentError`. If the coefficient product 
-`c_ij` rounds to zero, the edge weight is also set to zero. In that case, the edge is 
+rounds to zero, the edge weight is also set to zero. In that case, the edge is 
 included only when `edgeThreshold` is zero and `inclusive=true`. For coefficients with 
 fixed-width signed integer components, any integer overflow while computing the coefficient 
 product throws an `OverflowError`. To prune vertices by their own coefficient magnitude 
@@ -42,8 +46,12 @@ function getFrustrationInfo(h::PauliSum{T}, edgeThreshold::Real=0; inclusive::Bo
     coeffs = h.coeff
     function keepEdge(i::Int, j::Int)
         product = adaptMul(coeffs[begin+i-1], coeffs[begin+j-1])
-        weight = evalMagnitude(product)
-        inclusive ? (weight >= edgeThreshold) : (weight > edgeThreshold)
+        if !isfinite(product)
+            weight = evalMagnitude(product)
+            return inclusive ? weight >= edgeThreshold : weight > edgeThreshold
+        end
+        order = compareCoeffNorm((product,), edgeThreshold)
+        inclusive ? order >= 0 : order > 0
     end
 
     validNodes => collectFrustrationEdges(keepEdge, validNodes)

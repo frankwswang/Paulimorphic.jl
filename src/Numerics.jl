@@ -1219,3 +1219,99 @@ function isSumZero(f::F, ::Type{R}, arr::AbstractArray,
 end
 
 isSumZero(arr::AbstractArray{T}) where {T<:SignedReal} = isSumZero(identity, T, arr)
+
+
+#> Represent the square of a finite nonzero value as m * 4^e without squaring in 
+#> the input type. A BigFloat significand may itself exceed the MPFR exponent range.
+function splitSquare(x::AbstractFloat)
+    e = getBase2Exponent(x)
+    e, BigInt(getMantissa(x, e))^2
+end
+
+splitSquare(x::Integer) = (0, BigInt(x)^2)
+
+
+#> Return the sign of a sum of signed multiples of powers of four. Carry from fine 
+#> to coarse scales, retaining whether any discarded low bit was set. Arithmetic 
+#> right shifts round down, so the discarded fraction is always in [0, 1), even 
+#> for a negative partial sum. Never allocate an integer spanning an exponent gap.
+function compareSquares!(terms::Vector{Tuple{Int, BigInt}})
+    sort!(terms, by=first)
+    prev, total = first(terms)
+    remainder = false
+    for i in 2:length(terms)
+        e, m = terms[begin+i-1]
+        if e != prev && !iszero(total)
+            gap = unsigned(e) - unsigned(prev)
+            bits = Int(min(2 * widen(gap), ndigits(total, base=2)))
+            remainder |= trailing_zeros(total) < bits
+            total >>= bits
+        end
+        total += m
+        prev = e
+    end
+    iszero(total) ? Int(remainder) : (signbit(total) ? -1 : 1)
+end
+
+
+#> Compare the sum of squares of the stored components with the squared tolerance. 
+#> Clear rational denominators before comparing the remaining binary scales.
+function compareExactNorm(cs, t::Real)
+    scale = t isa Rational ? BigInt(denominator(t))^2 : one(BigInt)
+    e, m = splitSquare(t isa Rational ? numerator(t) : t)
+    terms = Tuple{Int, BigInt}[]
+    if real(eltype(cs)) <: Rational
+        total = zero(Rational{BigInt})
+        for c in cs, x in reim(c)
+            total += Rational{BigInt}(x)^2
+        end
+        push!(terms, (0, numerator(total) * scale))
+        m *= denominator(total)
+    else
+        for c in cs, x in reim(c)
+            iszero(x) && continue
+            k, n = splitSquare(x)
+            push!(terms, (k, isone(scale) ? n : n * scale))
+        end
+    end
+    push!(terms, (e, -m))
+    compareSquares!(terms)
+end
+
+
+#> Compare the Euclidean norm of finite complex coefficients with a nonnegative 
+#> tolerance. Return -1, 0 or 1. Both graph edges and operator checks use the same 
+#> comparison, including ties. Convert other real tolerances to floating point once.
+function compareCoeffNorm(cs, t::Real)
+    iszero(t) && return Int(!all(iszero, cs))
+    isinf(t) && return -1
+    T = real(eltype(cs))
+    if T <: IEEE754Float && (t isa IEEE754Float || (t isa BitTInteger && t <= 0x1p53))
+        limit = Float64(t)
+        if length(cs) == 1
+            x, y = reim(first(cs))
+            iszero(y) && return cmp(abs(Float64(x)), limit)
+            iszero(x) && return cmp(abs(Float64(y)), limit)
+        end
+
+        #> Enclose every square and addition with adjacent floats. Overlapping 
+        #> bounds, including underflow and overflow, require the exact comparison.
+        lo = hi = 0.0
+        for c in cs, x in reim(c)
+            iszero(x) && continue
+            q = Float64(x)^2
+            lo = prevfloat(lo + prevfloat(q))
+            hi = nextfloat(hi + nextfloat(q))
+        end
+        lo > nextfloat(limit^2) && return 1
+        hi < prevfloat(limit^2) && return -1
+    elseif T <: BitSInteger && sizeof(T) <= 8 && t isa BitTInteger &&
+           sizeof(t) <= 8 && length(cs) == 1
+        #> Two squared Int64 components and a squared UInt64 each fit in UInt128
+        x, y = reim(first(cs))
+        return cmp(UInt128(Int128(x)^2) + UInt128(Int128(y)^2), UInt128(t)^2)
+    elseif !(t isa Union{IntegerOrRational, AbstractFloat})
+        return compareCoeffNorm(cs, float(t)::AbstractFloat)
+    end
+    compareExactNorm(cs, t)
+end

@@ -41,6 +41,26 @@ using Paulimorphic
         @test isempty(edges)
     end
 
+    @testset "Filtering an anticommuting pair" begin
+        a = PauliSum([X], 1.0 + im)
+        b = PauliSum([Z], 1.0 - im)
+        h = a + b
+        for t in (prevfloat(2.0), 2.0)
+            edges = last(getFrustrationInfo(h, t))
+            @test isempty(edges) == checkCommute(a, b; normTolerance=t)
+            @test checkAntiCom(a, b; normTolerance=t)
+        end
+        @test last(getFrustrationInfo(h, 2.0; inclusive=true)) == [(1, 2)]
+
+        #> Rounding the magnitude to one would discard a strictly heavier edge
+        u, v = X => complex(1.0, 2.0^-60), Z => 1.0
+        h = PauliSum([X, Z], [u.second, v.second])
+        for t in (1.0, nextfloat(1.0))
+            edges = last(getFrustrationInfo(h, t))
+            @test isempty(edges) == checkCommute(u, v; normTolerance=t) == (t > 1)
+        end
+    end
+
     @testset "node filtering & index alignment — front drop" begin
         #> [Id, Z, X] with I (coeff 0.01) filtered -> [Z, X].
         h = PauliSum([Id, Z, X], [0.01, 1.0, 1.0])

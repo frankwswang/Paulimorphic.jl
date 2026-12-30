@@ -400,6 +400,36 @@ end
     @test sumCoeffs(hw) === 1.0 + 2.0^-52 + 0.0im
 end
 
+@testset "Cancellation of rounded Pauli term products" begin
+    #> Each output string receives the same six contributions up to a phase. 
+    #> Their exact sum before doubling is 2^(-60), even with two large 
+    #> contributions tied in magnitude and opposite in sign.
+    xs = [pauli"XIII", pauli"XZII", pauli"XIZI", pauli"XZZI",
+          pauli"XIIZ", pauli"XZIZ", pauli"XIZZ", pauli"XZZZ"]
+    zs = [pauli"ZIII", pauli"ZZII", pauli"ZIZI", pauli"ZZZI",
+          pauli"ZIIZ", pauli"ZZIZ", pauli"ZIZZ", pauli"ZZZZ"]
+    v = [2.0^-60, -2.0^52 - 2, -2.0^53, -3 * 2.0^52, 3 * 2.0^52, 3 * 2.0^52 + 2]
+    a, b, c = PauliSum(xs[1:6], v), PauliSum(zs, 1.0), PauliSum(xs, 1.0)
+    for _ in 1:2
+        @test !checkCommute(a, b) && !checkCommute(b, a)
+        @test !checkAntiCom(a, c) && !checkAntiCom(c, a)
+        for (check, op) in ((checkCommute, b), (checkAntiCom, c))
+            for t in (2.0^-59, 2.0^-58)
+                @test check(a, op; normTolerance=t) == check(op, a; normTolerance=t) ==
+                      (t == 2.0^-58)
+            end
+        end
+        for (h, expected) in ((evalCommute(a, b), complex(0.0, -2.0^-59)),
+                              (evalCommute(b, a), complex(0.0, 2.0^-59)),
+                              (evalAntiCom(a, c), complex(2.0^-59, 0.0)),
+                              (evalAntiCom(c, a), complex(2.0^-59, 0.0)))
+            @test countStrings(h) == 8 && all(isequal(expected), h.coeff)
+        end
+        reverse!(a.str)
+        reverse!(a.coeff)
+    end
+end
+
 @testset "n-ary `+` and `combine`: one merge, invariant under permutation" begin
     s = pauli"X"
     h1, h2, h3 = PauliSum([s], [1.0]), PauliSum([s], [1e-17]), PauliSum([s], [-1.0])
@@ -472,7 +502,7 @@ end
     end
 end
 
-@testset "magnitude thresholds are evaluated by evalMagnitude" begin
+@testset "Rounded magnitude for curtail and exact comparison for edges" begin
     #> `cxMagnitude` is exactly on the threshold under `evalMagnitude`, whereas `abs(cx)` 
     #> on FMA hardware exceeds it
     h = PauliSum([pauli"X"], [cx])
@@ -480,12 +510,21 @@ end
     @test countStrings(curtail(h, cxMagnitude; inclusive=true)) == 1
     @test countStrings(curtail(h, prevfloat(cxMagnitude))) == 1
 
-    #> The coefficient product `1.0 * cx` has magnitude `cxMagnitude`
+    #> The exact squared magnitude lies strictly between the two squared bounds.
+    #> Establish this independently of both the hardware and the norm comparison.
+    Q = Rational{BigInt}
+    lo, hi = cxMagnitude, nextfloat(cxMagnitude)
+    @test Q(lo)^2 < Q(real(cx))^2 + Q(imag(cx))^2 < Q(hi)^2
+
     h2 = PauliSum([pauli"X", pauli"Z"], [cx, 1.0])
-    vertices, edges = getFrustrationInfo(h2, cxMagnitude)
-    @test vertices == [pauli"Z", pauli"X"] && isempty(edges)
-    vertices, edges = getFrustrationInfo(h2, cxMagnitude; inclusive=true)
-    @test vertices == [pauli"Z", pauli"X"] && edges == [(1, 2)]
+    a, b = indexTerm(h2, 1, false), indexTerm(h2, 2, false)
+    for inclusive in (false, true)
+        vertices, edges = getFrustrationInfo(h2, lo; inclusive)
+        @test vertices == [pauli"Z", pauli"X"] && edges == [(1, 2)]
+        @test isempty(last(getFrustrationInfo(h2, hi; inclusive)))
+    end
+    @test !checkCommute(a, b; normTolerance=lo)
+    @test checkCommute(a, b; normTolerance=hi)
 end
 
 @testset "genRootGraph: fixed labeled outputs" begin

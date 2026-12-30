@@ -5,7 +5,9 @@ using Paulimorphic: adaptAdd, adaptMul, adaptConj, adaptNeg, condNeg, toBitIntDa
 using Paulimorphic: checkEqual, checkNeg, checkConj, finishNeumaierSum, evalHypotenuse
 using Paulimorphic: accurateApply, genComplex, isSumZero, prepareOperand
 
-isdefined(@__MODULE__, :withExponentRange) || include("../ExponentRange.jl")
+if !isdefined(@__MODULE__, :withExponentRange)
+    include("../shared-functions/ExponentRange.jl")
+end
 
 @testset "Numerics.jl" begin
     @testset "prepareOperand" begin

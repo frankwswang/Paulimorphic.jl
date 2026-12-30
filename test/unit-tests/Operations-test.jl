@@ -5,7 +5,9 @@ using Paulimorphic
 using Paulimorphic: posRea, posImg, negRea, negImg, mul, add, combine, sub, toAdjoint, 
                     dissectTerms
 
-isdefined(@__MODULE__, :withExponentRange) || include("../ExponentRange.jl")
+if !isdefined(@__MODULE__, :withExponentRange)
+    include("../shared-functions/ExponentRange.jl")
+end
 
 @testset "Operations.jl" begin
 

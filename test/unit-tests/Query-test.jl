@@ -1,7 +1,9 @@
 using Test
 using Paulimorphic: MemoryChain, genMemory, updateNeuAccumulator!, NeuAccumulator
 
-isdefined(@__MODULE__, :withExponentRange) || include("../ExponentRange.jl")
+if !isdefined(@__MODULE__, :withExponentRange)
+    include("../shared-functions/ExponentRange.jl")
+end
 
 @testset "Query.jl" begin
     @testset "Rational conversion with restricted exponents" begin

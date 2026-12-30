@@ -2435,7 +2435,7 @@ function compareSites(pStr1::PauliStr, pStr2::PauliStr; startSite::Integer=1,
     startSiteInt > 0 || throw(DomainError(startSite, "`startSite` must be positive."))
 
     if startSiteInt == 1 && finalSiteInt >= max(countSites(pStr1), countSites(pStr2))
-        return iszero(cmpSiteWords(pStr1, pStr2))
+        return iszero(compareSiteWords(pStr1, pStr2))
     end
 
     siteWindow = startSiteInt:finalSiteInt
@@ -2446,7 +2446,7 @@ end
 
 #> Compare site words in lexicographic order, ignoring phases and trailing 
 #> identity sites. Both strings must be sanitized (see `sanitize!`).
-function cmpSiteWords(a::PauliStr, b::PauliStr)
+function compareSiteWords(a::PauliStr, b::PauliStr)
     for i in 1:max(length(a.x), length(b.x))
         ax = get(a.x, firstindex(a.x)+i-1, zero(UInt))
         bx = get(b.x, firstindex(b.x)+i-1, zero(UInt))
@@ -2465,23 +2465,26 @@ end
     isHermitian(op::PauliSum) -> Bool
 
 Return whether the operator represented by `op` equals its Hermitian adjoint (see 
-[`$(toAdjoint|>repr)`](@ref)). A `PauliStr` is Hermitian if its phase is real.
-
-For `op::PauliSum{T}`, let ``c_i`` denote the stored coefficient of term ``i`` and ``p_i`` 
-the phase of its string. Its imaginary contribution is ``\\operatorname{Im}(p_i c_i)``.
+[`$(toAdjoint|>repr)`](@ref)). For a `op::PauliStr` to Hermitian, its phase must be real; 
+for a `op::PauliSum{T}`, let ``c_i`` denote the stored coefficient of term ``i`` and 
+``p_i`` the phase of string ``\\hat{P}_i`` associated with that term, then for `op` to be 
+Hermitian, for every distinct ``\\hat{P}`` in the mathematical expression corresponding to 
+`op`, its imaginary coefficients must obey this condition:
+```math
+\\sum_{i \\in T(\\hat{P}, \\mathtt{op})} \\operatorname{Im}(p_i c_i) = 0,
+```
+where ``T(\\hat{P}, \\mathtt{op})`` is an index subset of `op` labeling all the terms that 
+can be merged after reformatting.
 
 # Verification of mergeable terms
-Two strings belong to the same group if they agree up to their phases and trailing 
-identity sites. For a `PauliSum` with finite coefficients, `isHermitian(op)` returns 
-`true` if and only if the imaginary contributions sum to zero in every group. The 
-criterion is exact for the stored values, including floating-point values. Neither 
-the real nor the imaginary sums have to fit in `T`.
+Two term are considered mergeable if their respective string agree up to their phases and 
+trailing identity sites. the zero-sum criterion for every subset of mergeable terms is 
+exact with respect to the stored values of the summed-up coefficients, including 
+floating-point values. Neither the real nor the imaginary sums have to fit in `T`. A NaN in 
+either component of any coefficient or an infinite imaginary contribution gives `false`. An 
+infinite real part after including the phase does not affect the zero-sum criterion.
 
-A NaN in either component of any coefficient or an infinite imaginary contribution 
-gives `false`. An infinite real part after including the phase does not affect the 
-zero-sum criterion.
-
-# Comparison with the adjoint
+# Comparison with operator adjoint
 Suppose [`isCanonical(op, true)`](@ref `isCanonical`) returns `true`, so that `op` is in 
 the simplified form and is sanitized. If the conjugate of every stored coefficient is 
 representable in `Complex{T}`, `isHermitian(op)` is equivalent to `op == op'`. In 
@@ -2512,11 +2515,13 @@ function isHermitian(op::PauliSum{T}) where {T<:SignedReal}
     for (i, (s, c)) in enumerate(zip(op.str, op.coeff))
         isnan(c) && (return false)
         iszero(isHermitian(s) ? imag(c) : real(c)) && continue
-        #> The first nonzero contribution needs a matching string to cancel it.
+
+        #> The first nonzero contribution needs a matching string to cancel it
         for j in (i+1):countStrings(op)
             t = op.str[begin+j-1]
-            iszero(cmpSiteWords(s, t)) && (return checkImaginarySums(op, i))
+            iszero(compareSiteWords(s, t)) && (return checkImaginarySums(op, i))
         end
+
         return false
     end
     true
@@ -2525,7 +2530,7 @@ end
 
 #> Only the terms from start onward can contribute. Promote before negation to 
 #> handle typemin(T). Even typemax(Int) Int64 contributions fit in Int128.
-function checkImaginarySums(op::PauliSum{T}, start::Int) where {T<:SignedReal}
+function checkImaginarySums(op::PauliSum{T}, start::Int=1) where {T<:SignedReal}
     W = if T <: AbstractFloat
         T
     elseif T <: BitSInteger && sizeof(T) <= sizeof(Int64)
@@ -2540,10 +2545,10 @@ function checkImaginarySums(op::PauliSum{T}, start::Int) where {T<:SignedReal}
         (isnan(c) || !isfinite(y)) && (return false)
         iszero(y) && continue
         x = condNeg(convert(W, y), s.phase == negRea || s.phase == negImg)
-        #> Discard adjacent opposite contributions before sorting.
+        #> Discard adjacent opposite contributions before sorting
         if !isempty(terms)
             t, z = last(terms)
-            if iszero(cmpSiteWords(s, t)) && checkNeg(x, z)
+            if iszero(compareSiteWords(s, t)) && checkNeg(x, z)
                 pop!(terms)
                 continue
             end
@@ -2551,12 +2556,12 @@ function checkImaginarySums(op::PauliSum{T}, start::Int) where {T<:SignedReal}
         push!(terms, (s, x))
     end
 
-    sort!(terms, by=first, lt=(a, b)->cmpSiteWords(a, b) < 0)
+    sort!(terms, by=first, lt=(a, b)->compareSiteWords(a, b) < 0)
     i = 1
     while i <= length(terms)
         j = i + 1
         s = first(terms[begin+i-1])
-        while j <= length(terms) && iszero(cmpSiteWords(s, first(terms[begin+j-1])))
+        while j <= length(terms) && iszero(compareSiteWords(s, first(terms[begin+j-1])))
             j += 1
         end
         j == i + 1 && (return false)

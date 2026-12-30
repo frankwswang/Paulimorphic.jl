@@ -22,20 +22,21 @@ partitioning it into mutually commuting groups.
 This method also supports returning an approximate frustration graph through the optional 
 argument `edgeThreshold::Real`. Specifically, an edge `(i, j)` is included in `edges` only 
 if the `i`-th and `j`-th `PauliStr` in `vertices` anticommute *and* the magnitude of their 
-coefficient product `c_ij` as the edge weight passing a non-negative `edgeThreshold`:
+coefficient product `c_ij` as the edge weight passes a non-negative `edgeThreshold`:
 
     $(evalMagnitude|>repr)(c_ij) >  edgeThreshold    # `inclusive == false`
     $(evalMagnitude|>repr)(c_ij) >= edgeThreshold    # `inclusive == true`
 
-If the coefficient product `c_ij` rounds to zero, the edge weight is also set to zero. In 
-that case, the edge is included only when `edgeThreshold` is zero and `inclusive=true`. For 
-coefficients with fixed-width signed integer components, any integer overflow while 
-computing the coefficient product throws an `OverflowError`. To prune vertices by their own 
-coefficient magnitude beforehand, apply [`curtail`](@ref) to `h` first.
+A negative or NaN `edgeThreshold` raises an `ArgumentError`. If the coefficient product 
+`c_ij` rounds to zero, the edge weight is also set to zero. In that case, the edge is 
+included only when `edgeThreshold` is zero and `inclusive=true`. For coefficients with 
+fixed-width signed integer components, any integer overflow while computing the coefficient 
+product throws an `OverflowError`. To prune vertices by their own coefficient magnitude 
+beforehand, apply [`curtail`](@ref) to `h` first.
 """
 function getFrustrationInfo(h::PauliSum{T}, edgeThreshold::Real=0; inclusive::Bool=false
                             ) where {T<:SignedReal}
-    edgeThreshold < 0 && throw(ArgumentError("`edgeThreshold` must be non-negative."))
+    edgeThreshold >= 0 || throw(ArgumentError("`edgeThreshold` must be non-negative."))
 
     validNodes = [PauliStr(str) for str in h.str]
     coeffs = h.coeff

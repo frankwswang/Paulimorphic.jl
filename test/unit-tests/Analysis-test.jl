@@ -62,6 +62,7 @@ using Paulimorphic
     end
 
     @testset "edge thresholds are strict (>) by default" begin
+        @test_throws ArgumentError getFrustrationInfo(PauliSum([X, Z], 1.0), NaN)
         #> canonical [Z(0.5), X(1.0)]; |c_i·c_j| = 0.5 exactly at edgeThreshold -> excluded
         _, atBound = getFrustrationInfo(PauliSum([X, Z], [1.0, 0.5]), 0.5)
         @test isempty(atBound)

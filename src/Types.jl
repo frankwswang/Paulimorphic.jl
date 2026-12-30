@@ -161,6 +161,13 @@ function accurateConvert(::Type{Memory{T}}, src::Memory) where {T}
 end
 
 
+#> Accumulator types that hold the sum of up to `typemax(Int)` values without overflow
+getExactSumType(::Type{<:Union{Int8, Int16, Int32, Int64}}) = Int128
+
+getExactSumType(::Type{<:Signed}) = BigInt
+
+getExactSumType(::Type{<:Union{Signed, Rational{<:Signed}}}) = Rational{BigInt}
+
 
 #> An integer operand of a BigFloat product must enter the product exactly. 
 #> Preparing it once also lets repeated products share its BigInt representation.

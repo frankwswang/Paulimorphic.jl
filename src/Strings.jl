@@ -2523,47 +2523,6 @@ function isHermitian(op::PauliSum{T}) where {T<:SignedReal}
 end
 
 
-#> Each nonzero finite binary component is an integer times 2^e. Use the stored 
-#> precision of a BigFloat even if the current working precision is lower.
-function isZeroImaginarySum!(terms::AbstractVector{Tuple{PauliStr, T}}) where
-                            {T<:AbstractFloat}
-    scale(x) = exponent(x) + 1 - precision(x)
-    function mantissa(x, e)
-        if T <: IEEE754Float
-            return Int64(ldexp(x, -e))
-        elseif x isa BigFloat && precision(x) > precision(BigFloat)
-            return setprecision(()->BigInt(ldexp(x, -e)), BigFloat, precision(x))
-        end
-        BigInt(ldexp(x, -e))
-    end
-
-    #> Work from finer to coarser scales. Every remaining value is a multiple of 
-    #> 2^e, so any unmatched lower bit rules out cancellation. This avoids building 
-    #> an integer spanning a potentially enormous gap between BigFloat exponents.
-    sort!(terms, by=t->scale( last(t) ))
-    prev = scale(last( first(terms) ))
-    #> An IEEE significand has at most 53 bits. Int128 holds the sum of up to 
-    #> typemax(Int) such integers, and the exact shifts only reduce its magnitude.
-    total = zero(T <: IEEE754Float ? Int128 : BigInt)
-    for (_, x) in terms
-        e = scale(x)
-        if e > prev && !iszero(total)
-            gap = unsigned(e) - unsigned(prev)
-            trailing_zeros(total) < gap && (return false)
-            total >>= gap
-        end
-        total += mantissa(x, e)
-        prev = e
-    end
-    iszero(total)
-end
-
-function isZeroImaginarySum!(terms::AbstractVector{Tuple{PauliStr, T}}) where
-                            {T<:IntegerOrRational}
-    iszero(sum(last, terms))
-end
-
-
 #> Only the terms from start onward can contribute. Promote before negation to 
 #> handle typemin(T). Even typemax(Int) Int64 contributions fit in Int128.
 function checkImaginarySums(op::PauliSum{T}, start::Int) where {T<:SignedReal}
@@ -2604,7 +2563,7 @@ function checkImaginarySums(op::PauliSum{T}, start::Int) where {T<:SignedReal}
         if j == i + 2
             checkNeg(last(terms[begin+i-1]), last(terms[begin+i])) || (return false)
         else
-            isZeroImaginarySum!(@view terms[begin+i-1:begin+j-2]) || (return false)
+            isSumZero(last, W, @view terms[begin+i-1:begin+j-2]) || (return false)
         end
         i = j
     end

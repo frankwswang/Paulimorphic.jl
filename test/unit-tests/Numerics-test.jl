@@ -3,7 +3,7 @@ using Paulimorphic: @pauli_str, PauliSum, countStrings, curtail
 using Paulimorphic: neumaierStep, neumaierAdd, neumaierSum, evalMagnitude, extendType
 using Paulimorphic: adaptAdd, adaptMul, adaptConj, adaptNeg, condNeg, toBitIntData
 using Paulimorphic: checkEqual, checkNeg, checkConj, finishNeumaierSum, evalHypotenuse
-using Paulimorphic: accurateApply, genComplex
+using Paulimorphic: accurateApply, genComplex, isSumZero
 
 @testset "Numerics.jl" begin
     @testset "`adaptAdd` and `adaptMul`" begin
@@ -665,6 +665,22 @@ using Paulimorphic: accurateApply, genComplex
         @test finishNeumaierSum(0x01//0x03, 0x00//0x01) === 0x01//0x03
         @test finishNeumaierSum(1//3, 1//6) == 1//2
         @test_throws OverflowError finishNeumaierSum(typemax(Int)//1, 1//1)
+    end
+
+    @testset "isSumZero" begin
+        @test isSumZero(Float64[])
+        @test isSumZero([0.0, -0.0])
+        @test isSumZero([1e16, 1.0, -1e16, -1.0])
+        @test !isSumZero([1e16, 1.0, -1e16])
+        @test isSumZero(first, Float64, [(0.5, :a), (0.25, :b), (-0.75, :c)])
+        @test !isSumZero(last, Int128, [(:a, Int128(1)), (:b, Int128(-2))])
+        @test isSumZero(Rational{BigInt}[1//6, 1//3, -1//2])
+        @test !isSumZero([typemin(Int), typemin(Int)])
+
+        #> Only entries in the view can be reordered.
+        a = [Inf, 1.0, -0.0, -0.25, -0.75, -Inf]
+        @test isSumZero(@view a[begin+1:end-1])
+        @test first(a) == Inf && last(a) == -Inf
     end
 
     @testset "neumaierSum" begin

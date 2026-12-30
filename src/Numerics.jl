@@ -1033,3 +1033,95 @@ function genDyadicMultiplier(::Type{T}, m::RealOrComplex{<:Signed},
         Complex{T}(m isa Real ? widemul(q, m) : q)
     end
 end
+
+
+#> A nonzero finite `x` is an integer multiple of 2^getBase2Exponent(x). `exponent` reads 
+#> the stored exponent, whereas `frexp(::BigFloat)` rounds to `precision(BigFloat)` first 
+#> and may return an exponent that is too large by one.
+getBase2Exponent(x::Union{IEEE754Float, BigFloat}) = exponent(x) + 1 - precision(x)
+
+
+#> The integer `x / 2^xpn` for `xpn == getBase2Exponent(x)`
+getMantissa(x::IEEE754Float, xpn::Int) = Int64(ldexp(x, -xpn))
+
+function getMantissa(x::BigFloat, xpn::Int)
+    toInteger = ()->BigInt(ldexp(x, -xpn))
+    #> `ldexp` rounds to `precision(BigFloat)`, so raise it if `x` carries more bits.
+    p = precision(x)
+    p > precision(BigFloat) ? setprecision(toInteger, BigFloat, p) : toInteger()
+end
+
+
+#> Test whether `convert(R, f(x))` over all `x` in `arr` sums to zero exactly. `f` must be 
+#> pure and return finite values. Any rounding done by `f` or by the conversion to `R` 
+#> happens before the test. `arr` is not modified.
+function isSumZero(f::F, ::Type{R}, arr::AbstractArray
+                   ) where {F<:AbstractCallable, R<:Union{ Signed, Rational{<:Signed} }}
+    total = zero(getExactSumType(R))
+    for item in arr
+        total += convert(R, f(item))
+    end
+    iszero(total)
+end
+
+function isSumZero(f::F, ::Type{R}, arr::AbstractArray
+                   ) where {F<:AbstractCallable, R<:IEEE754Float}
+    lo, hi = typemax(Int), typemin(Int)
+    for item in arr
+        x = convert(R, f(item))
+        iszero(x) && continue
+        xpn = getBase2Exponent(x)
+        lo, hi = min(lo, xpn), max(hi, xpn)
+    end
+    lo > hi && (return true) #> `arr` is empty or every mapped value is zero
+
+    #> `bins[begin+k]` holds a partial sum in units of `2^(lo + 8k)`. With at most 53 bits 
+    #> per mantissa, a shift of at most 7, and fewer than `2^63` terms, it is below `2^123`.
+    bins = zeros(Int128, ((hi - lo) >> 3) + 1)
+    for item in arr
+        x = convert(R, f(item))
+        iszero(x) && continue
+        xpn = getBase2Exponent(x)
+        offset = xpn - lo
+        bins[begin+(offset >> 3)] += (Int128(getMantissa(x, xpn)) << (offset & 7))
+    end
+
+    #> Carry from finer to coarser bins. All remaining bins are multiples of the next 
+    #> unit, so any unmatched lower bit rules out cancellation.
+    carry = zero(Int128)
+    for bin in bins
+        iszero(carry & 0xff) || (return false)
+        carry = (carry >> 8) + bin
+    end
+    iszero(carry)
+end
+
+#> `BigFloat` exponents are practically unbounded, so the terms are sorted, not binned.
+function isSumZero(f::F, ::Type{R}, arr::AbstractArray
+                   ) where {F<:AbstractCallable, R<:Union{IEEE754Float, BigFloat}}
+    terms = Tuple{Int, BigInt}[]
+    for item in arr
+        x = convert(R, f(item))
+        iszero(x) && continue
+        xpn = getBase2Exponent(x)
+        push!(terms, ( xpn, getMantissa(x, xpn) ))
+    end
+    sort!(terms, by=first)
+
+    #> Every remaining term is a multiple of 2^xpn, so any unmatched lower bit rules out 
+    #> cancellation. Rescaling `total` avoids an integer spanning the full exponent gap.
+    total = zero(BigInt)
+    prev = 0 #> The scale is immaterial when the running total is zero
+    for (xpn, m) in terms
+        if xpn > prev && !iszero(total)
+            gap = unsigned(xpn) - unsigned(prev)
+            trailing_zeros(total) < gap && (return false)
+            total >>= gap
+        end
+        total += m
+        prev = xpn
+    end
+    iszero(total)
+end
+
+isSumZero(arr::AbstractArray{T}) where {T<:SignedReal} = isSumZero(identity, T, arr)

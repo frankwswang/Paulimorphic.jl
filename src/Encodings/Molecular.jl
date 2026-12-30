@@ -183,7 +183,8 @@ any mode ``p``).
 Additionally, `format` specifies the operator ordering of the monomial: 
 [`PairedOrder`](@ref) produces the pairwise ordering 
 ``\\hat{c}_{i_1} \\hat{a}_{j_1} \\cdots \\hat{c}_{i_N} \\hat{a}_{j_N}`` (similar to the 
-Chemist notation for the indexing of two-body molecular integrals), and 
+chemist notation for the indexing of two-body molecular integrals). The product is 
+evaluated within each pair first and then from left to right across pairs. 
 [`NormalOrder`](@ref) produces the normal ordering 
 ``\\hat{c}_{i_1} \\cdots \\hat{c}_{i_N} \\, \\hat{a}_{j_N} \\cdots \\hat{a}_{j_1}``. When 
 `checkEncoding` is set to `true`, `enc` is validated via [`checkSpinSectoredEnc`](@ref) 
@@ -269,11 +270,11 @@ function genNBodyOperatorCore!(::PairedOrder,
                                )::PauliSum{T} where {M, T<:SignedReal}
     checkEncoding && checkSpinSectoredEnc(enc, true)
 
-    mapreduce((lOp, rOp)->mul(T, lOp, rOp), spinSecConfig, modeIdxConfig) do isSec2, idxPair
-        spinSec = enc[begin+isSec2]
+    mapfoldl((a, b)->mul(T, a, b), zip(spinSecConfig, modeIdxConfig)) do (isSec2, idxPair)
         get!(poCache, isSec2=>idxPair) do
-            iCre, iAnn = idxPair #> `iCre` and `iAnn` belong to the same particle
-            mul(T, spinSec.second[begin+iCre-1], spinSec.first[begin+iAnn-1])
+            ann, cre = enc[begin+isSec2]
+            iCre, iAnn = idxPair
+            mul(T, cre[begin+iCre-1], ann[begin+iAnn-1])
         end
     end
 end

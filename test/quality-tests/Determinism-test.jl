@@ -418,6 +418,19 @@ end
     @test s + h2 + h3 == h3 + s + h2 == golden #> Mixed `PauliStr`/`PauliSum` chains
 end
 
+@testset "Left association of PairedOrder products" begin
+    #> Use scalar identities to isolate grouping from the fermionic relations.
+    #> (0.1 * 0.2) * 0.3 rounds one ULP above 0.1 * (0.2 * 0.3).
+    unit = PauliSum([pauli"I"], 1.0)
+    factors = [PauliSum([pauli"I"], x) for x in (0.1, 0.2, 0.3)]
+    sector = fill(unit, 3) => factors
+    ids = ((1, 1), (2, 2), (3, 3))
+    h = Paulimorphic.genNBodyOperator(PairedOrder(), (sector, sector), 
+                                      (false, true, false), ids, false)
+    @test only(h.str) == pauli"I"
+    @test only(h.coeff) === complex(0x1.89374bc6a7efbp-8)
+end
+
 @testset "encodeElecHam: one compensated accumulation across all fragments" begin
     #> Same scenario as in the `Molecular.jl` unit tests: the identity coefficient collects 
     #> 1 and 2^-53 from the diagonal of the spin-1 one-body matrix and another 2^-53 from 

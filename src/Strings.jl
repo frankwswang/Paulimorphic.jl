@@ -2465,26 +2465,30 @@ end
     isHermitian(op::PauliSum) -> Bool
 
 Return whether the operator represented by `op` equals its Hermitian adjoint (see 
-[`$(toAdjoint|>repr)`](@ref)). For a `op::PauliStr` to Hermitian, its phase must be real; 
-for a `op::PauliSum{T}`, let ``c_i`` denote the stored coefficient of term ``i`` and 
-``p_i`` the phase of string ``\\hat{P}_i`` associated with that term, then for `op` to be 
-Hermitian, for every distinct ``\\hat{P}`` in the mathematical expression corresponding to 
-`op`, its imaginary coefficients must obey this condition:
+[`$(toAdjoint|>repr)`](@ref)). A `PauliStr` is Hermitian if and only if its phase is real.
+
+For `op::PauliSum{T}`, let ``c_i`` be the stored coefficient of term ``i`` and ``p_i`` 
+the phase of its string. For each distinct string ``\\hat{P}`` in `op` after removing 
+phases and trailing identity sites, let ``T(\\hat{P}, \\mathtt{op})`` be the subset that 
+contains all indices whose strings reduce to ``\\hat{P}``. For finite coefficients, `op` is 
+Hermitian if and only if every such subset satisfies
 ```math
-\\sum_{i \\in T(\\hat{P}, \\mathtt{op})} \\operatorname{Im}(p_i c_i) = 0,
+\\sum_{i \\in T(\\hat{P}, \\mathtt{op})} \\operatorname{Im}(p_i c_i) = 0.
 ```
-where ``T(\\hat{P}, \\mathtt{op})`` is an index subset of `op` labeling all the terms that 
-can be merged after reformatting.
 
 # Verification of mergeable terms
-Two term are considered mergeable if their respective string agree up to their phases and 
-trailing identity sites. the zero-sum criterion for every subset of mergeable terms is 
-exact with respect to the stored values of the summed-up coefficients, including 
-floating-point values. Neither the real nor the imaginary sums have to fit in `T`. A NaN in 
-either component of any coefficient or an infinite imaginary contribution gives `false`. An 
-infinite real part after including the phase does not affect the zero-sum criterion.
+Two terms are mergeable if their strings agree up to phases and trailing identity sites. 
+The zero-sum criterion applies to each maximal subset of mergeable terms, including 
+singletons. It is exact for the stored values, including floating-point values. Neither 
+the real nor the imaginary sum has to fit in `T`. A NaN in either component of any 
+coefficient or an infinite imaginary contribution gives `false`. An infinite real part 
+after including the phase does not affect the zero-sum criterion.
 
-# Comparison with operator adjoint
+For `op::PauliSum{BigFloat}`, this function keeps the MPFR exponent range fixed throughout 
+the call. Every finite nonzero imaginary contribution must lie within that range; an 
+out-of-range contribution can raise a `DomainError`.
+
+# Comparison with the operator adjoint
 Suppose [`isCanonical(op, true)`](@ref `isCanonical`) returns `true`, so that `op` is in 
 the simplified form and is sanitized. If the conjugate of every stored coefficient is 
 representable in `Complex{T}`, `isHermitian(op)` is equivalent to `op == op'`. In 
@@ -2528,22 +2532,23 @@ function isHermitian(op::PauliSum{T}) where {T<:SignedReal}
 end
 
 
-#> Only the terms from start onward can contribute. Promote before negation to 
-#> handle typemin(T). Even typemax(Int) Int64 contributions fit in Int128.
+#> Return whether the imaginary contributions in `op` from term `start` onward sum to 
+#> zero for each distinct string. Earlier terms must contribute zero. Promote before 
+#> negation to handle `typemin(T)`. For exact inputs, choose the accumulator from the 
+#> original type. Even `typemax(Int)` contributions of magnitude 2^63 fit in Int128.
 function checkImaginarySums(op::PauliSum{T}, start::Int=1) where {T<:SignedReal}
-    W = if T <: AbstractFloat
-        T
-    elseif T <: BitSInteger && sizeof(T) <= sizeof(Int64)
-        Int128
-    else
-        big(T)
-    end
+    W = T <: AbstractFloat ? T : getExactSumType(T)
+    #> Check contributions before negation and share the limits across groups
+    limits = T === BigFloat ? getBigFloatExponentRange() : nothing
     terms = Tuple{PauliStr, W}[]
     for i in start:countStrings(op)
         s, c = op.str[begin+i-1], op.coeff[begin+i-1]
         y = isHermitian(s) ? imag(c) : real(c)
         (isnan(c) || !isfinite(y)) && (return false)
         iszero(y) && continue
+        if T === BigFloat && !(exponent(y) in limits)
+            throw(DomainError(exponent(y), "Exponent outside $limits."))
+        end
         x = condNeg(convert(W, y), s.phase == negRea || s.phase == negImg)
         #> Discard adjacent opposite contributions before sorting
         if !isempty(terms)
@@ -2565,11 +2570,18 @@ function checkImaginarySums(op::PauliSum{T}, start::Int=1) where {T<:SignedReal}
             j += 1
         end
         j == i + 1 && (return false)
-        if j == i + 2
-            checkNeg(last(terms[begin+i-1]), last(terms[begin+i])) || (return false)
+        group = @view terms[begin+i-1:begin+j-2]
+        cancels = if length(group) == 2
+            checkNeg(last(group[begin]), last(group[end]))
+        elseif T === BigFloat
+            isSumZero(last, T, group, limits)
+        elseif T <: AbstractFloat
+            isSumZero(last, T, group)
         else
-            isSumZero(last, W, @view terms[begin+i-1:begin+j-2]) || (return false)
+            #> Each entry already has the exact sum type for the original input
+            iszero(sum(last, group))
         end
+        cancels || (return false)
         i = j
     end
     true

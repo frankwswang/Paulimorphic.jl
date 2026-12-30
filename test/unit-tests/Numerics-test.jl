@@ -718,11 +718,44 @@ end
         @test !isSumZero(last, Int128, [(:a, Int128(1)), (:b, Int128(-2))])
         @test isSumZero(Rational{BigInt}[1//6, 1//3, -1//2])
         @test !isSumZero([typemin(Int), typemin(Int)])
+        #> A standalone Int128 array may already use its full range.
+        @test !isSumZero(fill(typemin(Int128), 2))
 
-        #> Only entries in the view can be reordered.
+        #> Read only the view and leave the entire parent array unchanged.
         a = [Inf, 1.0, -0.0, -0.25, -0.75, -Inf]
+        before = copy(a)
         @test isSumZero(@view a[begin+1:end-1])
-        @test first(a) == Inf && last(a) == -Inf
+        @test isequal(a, before)
+
+        #> The endpoints are valid even when a separate scale factor would overflow.
+        hi, lo = floatmax(BigFloat), floatmin(BigFloat)
+        @test isSumZero([hi, lo, -hi, -lo])
+        @test !isSumZero([hi, lo, -hi])
+
+        #> The inputs fit, but their integer significands fall below the minimum.
+        x = BigFloat(65536; precision=8)
+        withExponentRange(emin=16) do
+            @test !isSumZero([x, x, x])
+        end
+
+        #> The integer fits even though the scale factor 2^27 does not.
+        x = BigFloat(2.0^-20; precision=8)
+        y = BigFloat(-2.0^-19; precision=8)
+        withExponentRange(emin=-32, emax=8) do
+            @test isSumZero([x, x, y])
+            @test !isSumZero([x, y])
+        end
+
+        #> Exercise a full word and a partial word. Only the last bit differs.
+        a, b, c = setprecision(BigFloat, 8sizeof(UInt)+1) do
+            (prevfloat(BigFloat(2)), nextfloat(BigFloat(1)), BigFloat(-3))
+        end
+        oneBig, outside = BigFloat(1), BigFloat(256)
+        withExponentRange(emax=8) do
+            @test isSumZero([a, b, c])
+            @test !isSumZero([a, oneBig, c])
+            @test_throws DomainError isSumZero([outside])
+        end
     end
 
     @testset "neumaierSum" begin

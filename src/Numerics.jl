@@ -1032,20 +1032,112 @@ end
 getBase2Exponent(x::Union{IEEE754Float, BigFloat}) = exponent(x) + 1 - precision(x)
 
 
-#> The integer `x / 2^xpn` for `xpn == getBase2Exponent(x)`
+#> Return the active exponent range for finite nonzero `BigFloat` values in Julia's 
+#> convention. The bounds are independent of precision but may change between calls.
+getBigFloatExponentRange() = exponent(nextfloat(big"0.0")):exponent(prevfloat(big"Inf"))
+
+
+#> Check the exponent range of the `operands` for arithmetic evaluated in `C`. Each 
+#> operand in `operands` may be a real or complex number or a vector of such numbers.
+#> If `real(C) === BigFloat`, throw a `DomainError` whenever a finite nonzero 
+#> `IEEE754Float` or `BigFloat` component falls outside the active MPFR exponent 
+#> range. Otherwise, skip the check. Return `nothing` on success.
+#> Check all operands together before arithmetic or mutation to avoid repeated 
+#> queries of the exponent bounds and partial updates on validation failure. The 
+#> exponent range must remain unchanged throughout the operation.
+function checkOperandRange(::Type{C}, 
+                           operands::Vararg{Union{RealOrComplex, AbstractVector}, N}
+                           ) where {C<:RealOrComplex, N}
+    real(C) === BigFloat || return
+    all(xs -> real(eltype(xs)) <: IntegerOrRational, operands) && return
+    lo, hi = extrema(getBigFloatExponentRange())
+
+    #> `Float64` covers the other IEEE formats, including subnormals
+    coversIEEE = lo <= exponent(nextfloat(0.0)) && hi >= exponent(floatmax(Float64))
+    #> Specialize the check on each operand type, even in a mixed scalar/vector pair
+    foreach(operands) do xs
+        S = real(eltype(xs))
+        (S <: IntegerOrRational || (coversIEEE && S <: IEEE754Float)) && return
+        for x in xs, y in (x isa Real ? (x,) : reim(x))
+            if y isa Union{IEEE754Float, BigFloat} && isfinite(y) && !iszero(y)
+                e = exponent(y)
+                #> Report the exponent to avoid formatting an out-of-range BigFloat
+                lo <= e <= hi || throw(DomainError(e, "Exponent outside [$lo, $hi]."))
+            end
+        end
+    end
+end
+
+
+#> Return the representation of operand `x` for a binary arithmetic operation 
+#> evaluated in `C`. The return type is `C`, except that for `BigFloat` arithmetic, 
+#> integer components are converted to `BigInt` instead of `BigFloat` to avoid 
+#> premature rounding. In this case, the other operand must supply the `BigFloat` 
+#> components.
+#> For `BigFloat` arithmetic, built-in floating-point components are preserved 
+#> exactly, whereas rational components are rounded to the working precision.
+#> Set `checkRange` to `false` only if `checkOperandRange` has already validated 
+#> the operands under the same MPFR exponent range.
+function prepareOperand(::Type{C}, x::RealOrComplex{S}, checkRange::Bool=true
+                        ) where {C<:RealOrComplex, S<:Real}
+    if real(C) === BigFloat
+        S <: Integer && return accurateConvert(C <: Real ? BigInt : Complex{BigInt}, x)
+        checkRange && checkOperandRange(C, x)
+        if S <: IEEE754Float
+            #> Keep every IEEE input exact even at a lower working precision
+            p = precision(Float64)
+            C <: Real && return BigFloat(convert(S, x); precision=p)
+            return Complex(BigFloat(real(x); precision=p), BigFloat(imag(x); precision=p))
+        end
+    end
+    accurateConvert(C, x)
+end
+
+
+#> Return the signed integer `x / 2^xpn` for finite nonzero `x` and 
+#> `xpn == getBase2Exponent(x)`. For `BigFloat`, `limits` gives the active exponent 
+#> range in Julia's convention. The integer itself may exceed that range.
 getMantissa(x::IEEE754Float, xpn::Int) = Int64(ldexp(x, -xpn))
 
-function getMantissa(x::BigFloat, xpn::Int)
-    toInteger = ()->BigInt(ldexp(x, -xpn))
-    #> `ldexp` rounds to `precision(BigFloat)`, so raise it if `x` carries more bits.
+function getMantissa(x::BigFloat, xpn::Int, 
+                     limits::UnitRange{Int}=getBigFloatExponentRange())
     p = precision(x)
-    p > precision(BigFloat) ? setprecision(toInteger, BigFloat, p) : toInteger()
+    e = xpn + (p - 1)
+    e in limits || throw(DomainError(e, "Exponent outside $limits."))
+    #> The scaled integer has exponent `p - 1`. Preserve all stored bits when 
+    #> `ldexp` would otherwise round to a lower working precision.
+    #> Use a `Clong` shift so `ldexp` scales directly on 64-bit Windows too. 
+    #> Materializing the power of two separately can overflow for tiny inputs.
+    if p - 1 in limits && typemin(Clong) <= -xpn <= typemax(Clong)
+        shift = Clong(-xpn)
+        toInteger = ()->BigInt(ldexp(x, shift))
+        return p > precision(BigFloat) ? setprecision(toInteger, BigFloat, p) : toInteger()
+    end
+
+    #> A change between successive truncations identifies a set bit. Accumulate 
+    #> full words before extending the integer and stop at the last set bit.
+    m, word = zero(BigInt), zero(UInt)
+    prev = big"0.0"
+    for k in 1:p
+        curr = BigFloat(x, RoundToZero; precision=k)
+        word = (word << 1) | (curr != prev)
+        if curr == x
+            m = ((m << mod1(k, 8sizeof(UInt))) + word) << (p - k)
+            break
+        elseif iszero(k % (8sizeof(UInt)))
+            m = (m << 8sizeof(UInt)) + word
+            word = zero(UInt)
+        end
+        prev = curr
+    end
+    signbit(x) ? -m : m
 end
 
 
 #> Test whether `convert(R, f(x))` over all `x` in `arr` sums to zero exactly. `f` must be 
-#> pure and return finite values. Any rounding done by `f` or by the conversion to `R` 
-#> happens before the test. `arr` is not modified.
+#> pure. The converted values must be finite. Any rounding by `f` or by conversion to 
+#> `R` precedes the test. For `R === BigFloat`, `limits` must give the active exponent 
+#> range throughout the call. Return a `Bool` and leave `arr` unchanged.
 function isSumZero(f::F, ::Type{R}, arr::AbstractArray
                    ) where {F<:AbstractCallable, R<:Union{ Signed, Rational{<:Signed} }}
     total = zero(getExactSumType(R))
@@ -1088,14 +1180,15 @@ function isSumZero(f::F, ::Type{R}, arr::AbstractArray
 end
 
 #> `BigFloat` exponents are practically unbounded, so the terms are sorted, not binned.
-function isSumZero(f::F, ::Type{R}, arr::AbstractArray
-                   ) where {F<:AbstractCallable, R<:Union{IEEE754Float, BigFloat}}
+function isSumZero(f::F, ::Type{BigFloat}, arr::AbstractArray, 
+                   limits::UnitRange{Int}=getBigFloatExponentRange()
+                   ) where {F<:AbstractCallable}
     terms = Tuple{Int, BigInt}[]
     for item in arr
-        x = convert(R, f(item))
+        x = convert(BigFloat, f(item))
         iszero(x) && continue
         xpn = getBase2Exponent(x)
-        push!(terms, ( xpn, getMantissa(x, xpn) ))
+        push!(terms, ( xpn, getMantissa(x, xpn, limits) ))
     end
     sort!(terms, by=first)
 

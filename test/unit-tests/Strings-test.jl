@@ -5,6 +5,10 @@ using Paulimorphic: posRea, posImg, negRea, negImg, mul, sub, compareBits, absor
                     genPlainPauliStrKey, directOrderPauliStr, checkSiteCountMatch
 using Random
 
+if !isdefined(@__MODULE__, :withExponentRange)
+    include("../shared-functions/ExponentRange.jl")
+end
+
 @testset "Strings.jl" begin
 
 m = "X"
@@ -1031,6 +1035,23 @@ setCoeff!(hStr, 2im, 1)                        #> `hStr` represents `-2*Z`
     h.str[begin+1] = pauli"X"
     @test !isHermitian(h) #> -256 would wrap to zero in Int8
 
+    for T in (Int8, Int16, Int32, Int64, Int128)
+        h = PauliSum(T, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
+        lo, hi = typemin(T), typemax(T)
+
+        #> The first phase contributes -lo, which exceeds hi by one.
+        h.str .= (pauli"-X", pauli"iX", pauli"-iX", pauli"X")
+        h.coeff .= (complex(0, lo), -hi, one(T), 0)
+        @test isHermitian(h)
+        h.coeff[end] = im
+        @test !isHermitian(h)
+
+        #> The exact sum 2lo would vanish under wrapping arithmetic in T.
+        fill!(h.str, pauli"X")
+        h.coeff .= complex.(0, (lo, lo + one(T), -2, 1))
+        @test !isHermitian(h)
+    end
+
     #> Cancellation is local to a string, including any implicit identity padding.
     h = PauliSum(Int, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
     h.str .= (pauli"iX", pauli"-Z", pauli"-iXI", pauli"Z")
@@ -1102,6 +1123,27 @@ setCoeff!(hStr, 2im, 1)                        #> `hStr` represents `-2*Z`
         @test !isHermitian(h)
         h.coeff .= (im, c)
         @test !isHermitian(h)
+    end
+end
+
+@testset "Hermiticity with restricted BigFloat exponents" begin
+    h = PauliSum(BigFloat, [pauli"X", pauli"Y", pauli"Z"])
+    fill!(h.str, pauli"X")
+    x = BigFloat(65536; precision=8)
+    fill!(h.coeff, complex(0, x))
+    withExponentRange(emin=16) do
+        @test !isHermitian(h)
+    end
+
+    #> The phase of the last string supplies the negative sign.
+    h.str[end] = pauli"-iX"
+    h.coeff .= (im, im, 2)
+    withExponentRange(emax=8) do
+        @test isHermitian(h)
+    end
+    h.coeff[end] = 256
+    withExponentRange(emax=8) do
+        @test_throws DomainError isHermitian(h)
     end
 end
 

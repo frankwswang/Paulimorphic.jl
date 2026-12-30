@@ -628,12 +628,17 @@ either `h1` or `h2`.
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, coefficient multiplication, phase absorption and term merging use the precision 
-    of `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`, following the 
-    overflow checking policy of `PauliSum`. Only the resulting coefficients are converted 
-    to `Complex{T}`. 
-    When multiplying at `BigFloat` precision, integer factors enter the multiplication 
-    exactly, even when the working precision cannot represent them.
+    `PauliSum`, coefficient multiplication, phase absorption and term merging use the 
+    precision of `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`, 
+    following the overflow checking policy of `PauliSum`. Only the resulting coefficients 
+    are converted to `Complex{T}`.
+
+    If either sum is empty, the product is empty and no input exponents are checked. 
+    Otherwise, in `BigFloat` arithmetic, integer and built-in floating-point components 
+    enter multiplication exactly. Rational components are rounded to the working 
+    precision first. A finite nonzero `Float16`, `Float32`, `Float64` or `BigFloat` input 
+    component outside the active MPFR exponent range raises a `DomainError`. Keep the 
+    exponent range fixed throughout the call.
 """
 function mul(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
@@ -646,14 +651,15 @@ function mul(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
 
     nProduct = adaptMul(m, n) #> Ensure `nProduct` is representable
     iszero(nProduct) && (return PauliSum(T))
+    checkOperandRange(tempC, cL, cR)
     cs = Memory{tempC}(undef, nProduct)
     ss = Memory{PauliStr}(undef, nProduct)
     k = 0
     @inbounds for j in 1:n
-        b = convertFactor(tempC, cR[begin+j-1])
+        b = prepareOperand(tempC, cR[begin+j-1], false)
         for i in 1:m
             k += 1
-            a = convertFactor(tempC, cL[begin+i-1])
+            a = prepareOperand(tempC, cL[begin+i-1], false)
             cs[begin+k-1] = adaptMul(a, b)
             ss[begin+k-1] = mul(sL[begin+i-1], sR[begin+j-1])
         end
@@ -699,8 +705,11 @@ coefficient after merging raises an `InexactError`. For in-place scaling, see
     `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`, following the 
     overflow checking policy of `PauliSum`. Only the resulting coefficients are converted 
     to `Complex{T}`. 
-    When multiplying at `BigFloat` precision, integer factors enter the multiplication 
-    exactly, even when the working precision cannot represent them.
+    In `BigFloat` arithmetic, integer and built-in floating-point components enter 
+    multiplication exactly. Rational components are rounded to the working precision 
+    first. A finite nonzero `Float16`, `Float32`, `Float64` or `BigFloat` input component 
+    outside the active MPFR exponent range raises a `DomainError`. Keep the exponent 
+    range fixed throughout the call.
 """
 function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool=true
              ) where {T<:SignedReal}
@@ -718,9 +727,10 @@ function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool
         return PauliSum(product, T, merged, simplification)
     end
     tempC = extendType(T, complex( promoteCoreType(h, coeff) ))
+    checkOperandRange(tempC, coeff, h.coeff)
     #> A real multiplier scales both components independently, even for infinities
-    tempCoeff = convertFactor(coeff isa Real ? real(tempC) : tempC, coeff)
-    scale(x) = adaptMul(convertFactor(tempC, x), tempCoeff)
+    tempCoeff = prepareOperand(coeff isa Real ? real(tempC) : tempC, coeff, false)
+    scale(x) = adaptMul(prepareOperand(tempC, x, false), tempCoeff)
     #> A mapped constructor converts each value before merging. Defer narrowing 
     #> when phases or duplicate strings may still change the result.
     if tempC === Complex{T} || proveCanonical(h)
@@ -815,8 +825,6 @@ function scale!(h::PauliSum{T}, p::PhaseFactor) where {T<:SignedReal}
 end
 
 """
-    scale!(h::PauliSum, c::Signed) -> PauliSum
-
     scale!(h::PauliSum, c::Union{T, Complex{T}}) where {T<:SignedReal} -> PauliSum
 
 Multiply `h` in place by a coefficient `c`, returning the mutated `h`. `h.coeff` is scaled 
@@ -829,12 +837,11 @@ multiplier (real or complex) is applied exactly. A fractional product raises an
 If `h` is in the canonical form, it stays in that form but may no longer be in the 
 simplified form. To remove zero-coefficient terms, rebuild the mutated `h` via 
 `PauliSum(h, true)`.
-"""
-function scale!(h::PauliSum, c::Signed)
-    factor = eltype(h.coeff) === Complex{BigFloat} ? convertFactor(BigFloat, c) : c
-    mapCoeffs!(z -> adaptMul(z, factor), h)
-end
 
+For `BigFloat` arithmetic, the precision and exponent rules of [`$(mul|>repr)`](@ref) 
+apply. A finite nonzero floating-point input outside the active MPFR exponent range 
+raises a `DomainError` before any coefficient is changed.
+"""
 function scale!(h::PauliSum{T}, c::SRealOrComplex) where {T<:SignedReal}
     if T <: Signed && real(typeof(c)) <: IEEE754Float && isfinite(c)
         m, k = computeDyadicParts(c)
@@ -860,7 +867,18 @@ function scale!(h::PauliSum{T}, c::SRealOrComplex) where {T<:SignedReal}
         end
         return mapCoeffs!(genDyadicMultiplier(T, m, k), h)
     end
-    mapCoeffs!(z -> adaptMul(z, c), h)
+    C = promoteCoreType(h, c)
+    #> Validate every stored component before the first write.
+    checkOperandRange(C, c, h.coeff)
+    F = c isa Real ? C : Complex{C}
+    factor = C === BigFloat ? prepareOperand(F, c, false) : c
+    mapCoeffs!(h) do z
+        #> Supply a BigFloat partner so promotion cannot round the BigInt multiplier.
+        if T <: IEEE754Float && real(typeof(factor)) === BigInt
+            z = prepareOperand(Complex{BigFloat}, z, false)
+        end
+        adaptMul(z, factor)
+    end
 end
 
 

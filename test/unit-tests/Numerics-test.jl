@@ -3,9 +3,52 @@ using Paulimorphic: @pauli_str, PauliSum, countStrings, curtail
 using Paulimorphic: neumaierStep, neumaierAdd, neumaierSum, evalMagnitude, extendType
 using Paulimorphic: adaptAdd, adaptMul, adaptConj, adaptNeg, condNeg, toBitIntData
 using Paulimorphic: checkEqual, checkNeg, checkConj, finishNeumaierSum, evalHypotenuse
-using Paulimorphic: accurateApply, genComplex, isSumZero
+using Paulimorphic: accurateApply, genComplex, isSumZero, prepareOperand
+
+isdefined(@__MODULE__, :withExponentRange) || include("../ExponentRange.jl")
 
 @testset "Numerics.jl" begin
+    @testset "prepareOperand" begin
+        setprecision(BigFloat, 8) do
+            @test (@inferred prepareOperand(BigFloat, 257)) isa BigInt
+            z = @inferred prepareOperand(Complex{BigFloat}, complex(257, -257))
+            @test z isa Complex{BigInt} && z == complex(257, -257)
+            @test prepareOperand(BigFloat, 257.0) == 257
+            @test prepareOperand(BigFloat, 258//257) == 1
+            @test prepareOperand(BigFloat, BigFloat(1025; precision=64)) == 1025
+            @test prepareOperand(Complex{BigFloat}, 257.0f0) == complex(257, 0)
+            @test_throws InexactError prepareOperand(BigFloat, complex(257.0, 1.0))
+            @test prepareOperand(ComplexF64, 3) === ComplexF64(3)
+        end
+
+        @testset "MPFR input range" begin
+            large = BigFloat(256)
+            small = BigFloat(2.0^-10)
+            withExponentRange(emin=-8, emax=8) do
+                for F in (Float16, Float32, Float64)
+                    for x in (F(2.0^-9), F(-255), F(-0.0), F(Inf), F(NaN))
+                        @test isequal(prepareOperand(BigFloat, x), x)
+                    end
+                    @test_throws DomainError prepareOperand(BigFloat, F(256))
+                    z = complex(F(1), F(-2.0^-10))
+                    @test_throws DomainError prepareOperand(Complex{BigFloat}, z)
+                end
+                @test_throws DomainError prepareOperand(BigFloat, large)
+                @test_throws DomainError prepareOperand(BigFloat, small)
+                @test prepareOperand(BigFloat, 257) isa BigInt
+                @test prepareOperand(BigFloat, 257//256) == 257 / 256
+                @test_throws DomainError prepareOperand(BigFloat, prevfloat(2.0^-9))
+                for p in (8, 256)
+                    setprecision(BigFloat, p) do
+                        @test prepareOperand(BigFloat, prevfloat(256.0)) == prevfloat(256.0)
+                        @test_throws DomainError prepareOperand(BigFloat, 256.0)
+                    end
+                end
+            end
+            @test prepareOperand(BigFloat, large) === large
+        end
+    end
+
     @testset "`adaptAdd` and `adaptMul`" begin
         function agrees(f, op, a, b)
             actual, expected = f(a, b), op(a, b)
@@ -508,13 +551,11 @@ using Paulimorphic: accurateApply, genComplex, isSumZero
         end
         #> Restrict the MPFR exponent range while keeping the BigFloat inputs in range
         @testset "Restricted MPFR exponent range" begin
-            M = Base.MPFR
-            old = M.get_emax()
+            old = exponent(floatmax(BigFloat))
             x = BigFloat(512.5; precision=64)
             minus_x = -x
             q = (big(1)<<100)//big(1)
-            try
-                M.set_emax!(8)
+            withExponentRange(emax=8) do
                 setprecision(BigFloat, 8) do
                     for mode in (RoundNearest, RoundUp, RoundDown, RoundToZero,
                                  RoundFromZero)
@@ -540,8 +581,9 @@ using Paulimorphic: accurateApply, genComplex, isSumZero
                 setprecision(BigFloat, 256) do
                     @test adaptAdd(BigFloat(-255), Int128(257)) == 2
                 end
-                for e in (101, 100, 11, 10)
-                    M.set_emax!(e)
+            end
+            for e in (101, 100, 11, 10)
+                withExponentRange(emax=e) do
                     @test isinf(ldexp(x,1)) == (e == 10)
                     for p in (8,256)
                         setprecision(BigFloat,p) do
@@ -555,10 +597,8 @@ using Paulimorphic: accurateApply, genComplex, isSumZero
                         end
                     end
                 end
-            finally
-                M.set_emax!(old)
             end
-            @test M.get_emax() == old
+            @test exponent(floatmax(BigFloat)) == old
         end
     end
 

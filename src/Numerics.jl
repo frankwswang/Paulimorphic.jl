@@ -135,17 +135,8 @@ end
 #> Use `BigInt` to keep integer operands exact until MPFR rounds the arithmetic result. 
 #> With the default exponent range and rounding mode, `BigFloat(257; precision=8)` 
 #> rounds to 256. Even 256 bits of precision cannot prevent overflow when MPFR's 
-#> maximum exponent (`emax`) is too small. In this example with default rounding, 
-#> keeping 257 as a `BigInt` gives the exact sum of 2.
-#>> let M = Base.MPFR, old = M.get_emax()
-#>>     try
-#>>         M.set_emax!(8) #> Finite BigFloat magnitudes must now be below 2^8
-#>>         x = BigFloat(-255)
-#>>         (x + BigFloat(257; precision=256), x + BigInt(257)) #> (Inf, 2.0)
-#>>     finally
-#>>         M.set_emax!(old)
-#>>     end
-#>> end
+#> maximum exponent is too small. With an upper bound of 8 on MPFR exponents, 
+#> converting 257 to BigFloat overflows, yet adding 257 to BigFloat(-255) gives 2.
 function accurateApply(::typeof(+), lObj::BigFloat, rObj::BuiltinInteger)
     iszero(rObj) ? BigFloat(lObj) : lObj + BigInt(rObj)
 end

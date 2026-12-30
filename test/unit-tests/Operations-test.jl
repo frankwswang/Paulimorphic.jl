@@ -5,6 +5,8 @@ using Paulimorphic
 using Paulimorphic: posRea, posImg, negRea, negImg, mul, add, combine, sub, toAdjoint, 
                     dissectTerms
 
+isdefined(@__MODULE__, :withExponentRange) || include("../ExponentRange.jl")
+
 @testset "Operations.jl" begin
 
 syms = [symI, symX, symY, symZ]
@@ -862,6 +864,68 @@ end
 end
 
 @testset "scale!(::PauliSum)" begin
+    @testset "Factor precision in BigFloat products" begin
+        setprecision(BigFloat, 8) do
+            #> At eight bits 257 rounds to 256, while 3 * 257 rounds to 772.
+            h = PauliSum([pauli"X"], BigFloat(3))
+            for F in (Float16, Float32, Float64)
+                c = F(257)
+                z = complex(c, -c)
+                @test only(mul(h, c).coeff) == only(scale!(PauliSum(h), c).coeff) == 772
+                @test only(mul(h, z).coeff) == only(scale!(PauliSum(h), z).coeff) ==
+                      complex(772, -772)
+                b = PauliSum([pauli"I"], z)
+                @test only(mul(b, h).coeff) == only(mul(h, b).coeff) == complex(772, -772)
+            end
+
+            #> The requested core type can select BigFloat even for two IEEE factors.
+            a = PauliSum([pauli"X"], 257.0)
+            @test only(mul(BigFloat, a, 3.0).coeff) == 772
+            for c in (BigFloat(3), big(3))
+                @test only(mul(a, c).coeff) == only(scale!(PauliSum(a), c).coeff) == 772
+            end
+            b = PauliSum([pauli"X"], 3.0)
+            @test only(mul(b, big(257)).coeff) == 772
+            @test only(scale!(PauliSum(b), big(257)).coeff) == 772
+            @test only(mul(b, complex(big(257), big(-257))).coeff) == complex(772, -772)
+            @test only(scale!(PauliSum(b), complex(big(257), big(-257))).coeff) ==
+                  complex(772, -772)
+            @test only(mul(h, 257//1).coeff) == 768
+            @test only(scale!(PauliSum(h), 257//1).coeff) == 768
+
+            for I in (Int16, Int64, Int128, BigInt)
+                c = complex(I(257), I(-257))
+                scaled = PauliSum(h)
+                original = scaled.str
+                @test scale!(scaled, c) === scaled && scaled.str === original
+                @test only(scaled.coeff) == only(mul(h, c).coeff) == complex(772, -772)
+            end
+        end
+    end
+
+    @testset "MPFR input range" begin
+        h = PauliSum([pauli"X"], BigFloat(0.5))
+        b = PauliSum([pauli"Z"], 256.0)
+        u = PauliSum([pauli"X", pauli"Z"], [1.0, 256.0])
+        v = PauliSum(BigFloat, u)
+        before = (copy(h.coeff), copy(u.coeff), copy(v.coeff))
+        withExponentRange(emax=8) do
+            @test_throws DomainError mul(h, 256.0)
+            @test_throws DomainError mul(v, 0)
+            @test_throws DomainError mul(v, 1+im)
+            @test_throws DomainError mul(BigFloat, u, 1)
+            @test isempty(mul(v, PauliSum(BigFloat)).coeff)
+            @test_throws DomainError mul(h, b)
+            @test_throws DomainError mul(b, h)
+            @test_throws DomainError scale!(h, 256.0)
+            @test_throws DomainError scale!(u, big(2))
+            @test_throws DomainError scale!(v, 2)
+            @test only(mul(h, 256).coeff) == 128
+            @test isinf(real(only(mul(h, 1024).coeff)))
+        end
+        @test (h.coeff, u.coeff, v.coeff) == before
+    end
+
     hOdd = PauliSum([pauli"X"], 2^24 + 1)
     @test_throws InexactError scale!(hOdd, 0.5f0)
     @test_throws InexactError mul(Int, hOdd, 0.5f0)

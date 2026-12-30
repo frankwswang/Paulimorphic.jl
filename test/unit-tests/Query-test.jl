@@ -1,12 +1,11 @@
 using Test
 using Paulimorphic: MemoryChain, genMemory, updateNeuAccumulator!, NeuAccumulator
 
+isdefined(@__MODULE__, :withExponentRange) || include("../ExponentRange.jl")
+
 @testset "Query.jl" begin
     @testset "Rational conversion with restricted exponents" begin
-        M = Base.MPFR
-        old = M.get_emax()
-        try
-            M.set_emax!(8)
+        withExponentRange(emax=8) do
             setprecision(BigFloat, 8) do
                 for mode in (RoundNearest, RoundUp, RoundDown, RoundToZero,
                              RoundFromZero)
@@ -29,11 +28,10 @@ using Paulimorphic: MemoryChain, genMemory, updateNeuAccumulator!, NeuAccumulato
                     end
                 end
             end
-            M.set_emax!(0)
+        end
+        withExponentRange(emax=0) do
             @test only(genMemory(BigFloat, 1//0)) == Inf
             @test only(genMemory(BigFloat, -1//0)) == -Inf
-        finally
-            M.set_emax!(old)
         end
     end
 

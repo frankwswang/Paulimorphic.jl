@@ -209,6 +209,7 @@ end
     first(first(dirty.first).str).z[end] |= UInt(2)
     @test !checkDiracEnc(dirty)
     @test_throws ArgumentError checkDiracEnc(dirty, true)
+    @test_throws "unsanitized" checkDiracEnc(dirty, true)
 
     #> Check (Majorana) fermionic-encoding generators
     for gen in (genJordanWignerEnc, genParityEnc, genBravyiKitaevEnc), n in 1:3

@@ -499,7 +499,8 @@ is a positional convention carried by the `Pair` structure rather than a checkab
 
 Additionally, `enc` must be formatted such that:
 
-- All contained `PauliSum` are in the canonical form (verified via [`isCanonical`](@ref)).
+- All contained `PauliSum` are sanitized and in the canonical form (see 
+  [`isCanonical`](@ref)).
 - All contained `PauliSum` explicitly act on the same number of sites (i.e., 
   [`countSites`](@ref) returns the same value).
 
@@ -527,8 +528,9 @@ function checkDiracEnc(enc::PairwiseSumEnc, explicitError::Bool=false;
         for (i, op) in enumerate(sec)
             if !proveCanonical(op)
                 if explicitError
-                    throw(ArgumentError("The $i-th operator in `enc.$str` is not in the "*
-                                        "canonical form."))
+                    issue = all(isSanitized, op.str) ? "not in the canonical form" :
+                            "unsanitized"
+                    throw(ArgumentError("Operator $i in `enc.$str` is $issue."))
                 else
                     return false
                 end

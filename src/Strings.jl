@@ -55,8 +55,8 @@ from word `i` to word `i+1`).
     documented otherwise, operations on Pauli strings assume they are sanitized.
 
     !!! warning
-        Direct modifications of field `.z` or `.x` of a `str::PauliStr` is discouraged as 
-        it can leave `str` unsanitized (i.e., causing the padding bits to be non-zero) and 
+        Modifying `str.z` or `str.x` directly is discouraged because it can leave 
+        `str` unsanitized (i.e., cause padding bits to become nonzero) and 
         silently change the results of subsequent operations. To restore a sanitized 
         string, call [`sanitize!(str)`](@ref `sanitize!`).
 
@@ -2509,7 +2509,7 @@ the real nor the imaginary sum has to fit in `T`. A NaN in either component of a
 coefficient or an infinite imaginary contribution gives `false`. An infinite real part 
 after including the phase does not affect the zero-sum criterion.
 
-For `op::PauliSum{BigFloat}`, this function keeps the MPFR exponent range fixed throughout 
+For `op::PauliSum{BigFloat}`, the MPFR exponent range must remain fixed throughout 
 the call. Every finite nonzero imaginary contribution must lie within that range; an 
 out-of-range contribution can raise a `DomainError`.
 

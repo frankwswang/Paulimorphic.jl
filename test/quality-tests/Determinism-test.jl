@@ -30,6 +30,105 @@ using Paulimorphic: adaptAdd, adaptMul, finishNeumaierSum, neumaierSum
     end
 end
 
+@testset "Stable string ties and coefficient keys" begin
+    for n in (1, 65)
+        #> Keep the identities of equal strings observable across both sorting paths.
+        x1, x2, x3 = ntuple(_->PauliStr(n, symX), 3)
+        z = PauliStr(n, symZ)
+        strs = [x1, z, x2, x3]
+        coeffs = [1.0, 7.0, -1.0, 1.0]
+        sortStrings!(strs, coeffs, false)
+        @test all(map(===, strs, [z, x1, x2, x3]))
+        @test coeffs == [7.0, 1.0, -1.0, 1.0]
+
+        #> Equal magnitudes are resolved by value. Fully tied keys remain stable.
+        sortStrings!(strs, coeffs)
+        @test all(map(===, strs, [z, x2, x1, x3]))
+        @test coeffs == [7.0, -1.0, 1.0, 1.0]
+        coeffs .= (1.0, 0.0, -0.0, 0.0)
+        sortStrings!(strs, coeffs)
+        @test isequal(coeffs, [1.0, -0.0, 0.0, 0.0])
+    end
+end
+
+@testset "Phase and site grouping in isHermitian" begin
+    #> The first phase negates typemin(T) for fixed-width integers. At eight bits,
+    #> rounding the stored BigFloat before testing would change 257 to 256.
+    for T in (Int64, Int128, BigInt, BigFloat)
+        h = PauliSum(T, [pauli"I", pauli"X", pauli"Y"])
+        a = if T === BigFloat
+            BigFloat(-257; precision=64)
+        elseif T === BigInt
+            -(big(1) << 127)
+        else
+            typemin(T)
+        end
+        b = a + one(T)
+        strs = [pauli"-iX", pauli"XI", PauliStr(pauli"iX", 65)]
+        setprecision(BigFloat, 8) do
+            for d in (-1, -2)
+                coeffs = [complex(a), complex(zero(T), b), complex(T(d))]
+                for i in 1:3, j in 1:3
+                    i == j && continue
+                    perm = [i, j, 6-i-j]
+                    h.str .= strs[perm]
+                    h.coeff .= coeffs[perm]
+                    @test isHermitian(h) == (d == -1)
+                end
+            end
+        end
+    end
+end
+
+@testset "Product merging and scaling" begin
+    #> I, Z, X, Y. Each output string collects four products, including phases.
+    strs = [pauli"I", pauli"Z", pauli"X", pauli"Y"]
+    a = PauliSum(strs, [1.0, 2.0, 3.0, 4.0])
+    b = PauliSum(strs, [5.0, 6.0, 7.0, 8.0])
+    for orderA in (1:4, 4:-1:1), orderB in (1:4, 4:-1:1)
+        a.str .= strs[orderA]
+        a.coeff .= orderA
+        b.str .= strs[orderB]
+        b.coeff .= orderB .+ 4
+        h = a * b
+        @test h.str == strs
+        @test Tuple(h.coeff) === (70.0 + 0.0im, 16.0 - 4.0im, 22.0 + 8.0im, 28.0 - 4.0im)
+    end
+
+    #> The same contributions as the wide-range constructor test reach the
+    #> constructor through differently ordered scalar and operator products.
+    h = PauliSum(Float64, [pauli"II", pauli"ZI", pauli"XI", pauli"YI", pauli"IZ"])
+    fill!(h.str, pauli"X")
+    wide = [2.0^54, -2.0^54, 1.0, 2.0^-53, 2.0^-60]
+    unit = PauliSum([pauli"X"], 1.0)
+    for order in (1:5, 5:-1:1, [1, 3, 5, 4, 2])
+        h.coeff .= wide[order]
+        for result in (h * 1.0, combine([h]), combine(last, Float64, [h]))
+            @test only(result.str) == pauli"X"
+            @test only(result.coeff) === complex(1.0)
+        end
+        result = h * unit
+        @test only(result.str) == pauli"I"
+        @test only(result.coeff) === complex(1.0)
+    end
+
+    #> Each real product rounds before subtraction. Contraction can give -2^(-2k).
+    for (T, k) in ((Float16, 6), (Float32, 13), (Float64, 27))
+        x, y = complex(T(1 + 2.0^-k), one(T)), complex(T(1 - 2.0^-k), one(T))
+        h = PauliSum([pauli"X"], x)
+        @test only((h * y).coeff) === complex(zero(T), T(2))
+        @test only(scale!(h, y).coeff) === complex(zero(T), T(2))
+    end
+
+    #> Multiplication at eight bits rounds 3 * 257 to 772. Rounding the input
+    #> first would produce 768. Both paths must preserve the original operand.
+    setprecision(BigFloat, 8) do
+        h = PauliSum([pauli"X"], 257.0)
+        @test only((h * big(3)).coeff) == 772
+        @test only(scale!(h, big(3)).coeff) === complex(772.0)
+    end
+end
+
 @testset "adaptAdd and adaptMul reproducibility" begin
     #> Built-in IEEE scalars and their complex pairs are isbits values. `===`
     #> checks the type and exact encoding, including each component's NaN bits.

@@ -717,10 +717,10 @@ By iterating through all the terms in `PauliSum`, `selector` is used to retain a
 terms (when input as a `Pair`) for which it returns `true`. This constructor respects the 
 term order of `h` and performs no phase absorption, merging, or re-sorting. Consequently, 
 if `h` is in the canonical form (or the simplified form), so is the result, as a 
-subsequence formed by the retained strings remains strictly ascending. By default 
-(`checkForm=true`), `h` is required to be in the canonical form (and sanitized). To check 
-whether `h` is in the canonical form before calling this function, resort to 
-[`isCanonical`](@ref).
+subsequence formed by the retained strings remains strictly ascending. With either value 
+of `checkForm`, an unsanitized string in `h` raises an `ArgumentError` before the first 
+call to `selector`. By default (`checkForm=true`), `h` must also be in the canonical 
+form (see [`isCanonical`](@ref)).
 
 !!! warning
     Unlike other constructor methods, the retained strings are NOT reconstructed 
@@ -765,23 +765,28 @@ struct PauliSum{T<:SignedReal} <: DiscreteOperator
 
     function PauliSum(selector::F, h::PauliSum{T}, checkForm::Bool=true
                       ) where {F<:AbstractCallable, T<:SignedReal}
-         checkPauliOpForm(h, checkForm)
+        checkPauliOpForm(h, checkForm; requireSanitized=true)
 
         s = h.str
         c = h.coeff
         flags = Memory{Bool}(undef, length(s))
         nKept = 0
-        for (j, (str, coeff)) in enumerate(zip(s, c))
-            keep = selector(str => coeff)::Bool
-            flags[begin+j-1] = keep
+        #> Both fixed-size buffers have the same length. Keep selector checks enabled.
+        for j in 1:length(s)
+            @inbounds term = s[begin+j-1] => c[begin+j-1]
+            keep = selector(term)::Bool
+            @inbounds flags[begin+j-1] = keep
             nKept += keep
         end
 
         #> A later selector call can invalidate an earlier retained string
         sKept = Memory{PauliStr}(undef, nKept)
         cKept = Memory{Complex{T}}(undef, nKept)
+        iszero(nKept) && (return new{T}(sKept, cKept))
+
         i = 0
-        for (j, keep) in enumerate(flags)
+        #> Each true flag accounts for one slot in each output buffer.
+        @inbounds for (j, keep) in enumerate(flags)
             keep || continue
             i += 1
             str = s[begin+j-1]
@@ -1211,8 +1216,8 @@ non-identity single-site Pauli operator.
 function countWeight(str::PauliStr)
     weight = zero(Int)
 
-    for (xw, zw) in zip(str.x, str.z)
-        weight += count_ones(xw | zw)
+    @inbounds @simd for i in 1:length(str.x)
+        weight += count_ones(str.x[begin+i-1] | str.z[begin+i-1])
     end
 
     weight
@@ -1493,9 +1498,10 @@ end
 
 
 function isSanitized(op::PauliStr)
-    remSites = countSites(op) & (8sizeof(UInt) - 1)
-    #> A zero-site string and a string ending at a word boundary have no padding
-    iszero(remSites) || iszero((last(op.x) | last(op.z)) >> remSites)
+    nFull, remSites = divrem(unsigned(countSites(op)), UInt(8sizeof(UInt)))
+    #> Both fixed-size buffers contain a partial word iff the remainder is nonzero.
+    iszero(remSites) && (return true)
+    @inbounds iszero((op.x[begin+nFull] | op.z[begin+nFull]) >> remSites)
 end
 
 #> A read-only buffer for comparisons and rebuilding. Copy only strings with nonzero 
@@ -1607,10 +1613,12 @@ function countCanonicalPrefix(check::F, strs::Memory{PauliStr}) where {F}
 end
 
 
-#> Validate the canonical (or simplified) form of `h` on behalf of its caller
-function checkPauliOpForm(h::PauliSum, checkForm::Bool=true; 
-                          checkSimplification::Bool=false)
-    if checkForm && !isCanonical(h, checkSimplification) #> Throw for unsanitized strings
+#> Check the requested form of `h`. With `checkForm=false`, `requireSanitized` alone 
+#> determines whether to reject unsanitized strings. Return `nothing` on success.
+function checkPauliOpForm(h::PauliSum, checkForm::Bool=true;
+                          checkSimplification::Bool=false, requireSanitized::Bool=false)
+    if checkForm
+        isCanonical(h, checkSimplification) && (return nothing)
         errText1, errText2 = if checkSimplification
             ("simplified", 
              "simplify `h` first using a `PauliSum` constructor with `simplification=true`")
@@ -1621,6 +1629,8 @@ function checkPauliOpForm(h::PauliSum, checkForm::Bool=true;
         end
         throw(ArgumentError("`h` failed the check of being in the $errText1 form. To pass "*
                             "this check, $errText2."))
+    elseif requireSanitized && !all(isSanitized, h.str)
+        throw(ArgumentError("`h` contains an unsanitized string."))
     end
 
     nothing
@@ -1834,16 +1844,31 @@ function curtail(h::PauliSum{T}, tolerance::Real=(T<:AbstractFloat ? 8eps(T) : z
                  relative::Bool=false, inclusive::Bool=false, checkForm::Bool=true
                  ) where {T<:SignedReal}
     tolerance >= 0 || throw(DomainError(tolerance, "`tolerance` must be non-negative."))
-    relative && checkPauliOpForm(h, checkForm)
 
     coeffs = h.coeff
     #> A zero tolerance needs no maximum and avoids multiplying zero by infinity
-    scalar = if relative && !isempty(coeffs) && !iszero(tolerance)
-        maximum(evalMagnitude, coeffs)
-    else
+    scalar = if !relative || isempty(coeffs) || iszero(tolerance)
         one(T)
+    elseif T <: Union{Float32, Float64}
+        #> Unsigned bits preserve the order of nonnegative IEEE values. For each real 
+        #> or purely imaginary term, a | b encodes its magnitude and min(a, b) is zero.
+        U = T === Float64 ? UInt64 : UInt32
+        largest = offAxis = zero(U)
+        @inbounds @simd for i in eachindex(coeffs)
+            x, y = reim(coeffs[i])
+            a, b = reinterpret(U, abs(x)), reinterpret(U, abs(y))
+            largest = max(largest, a | b)
+            offAxis |= min(a, b)
+        end
+        #> Use the original reduction for general complex or nonfinite input.
+        peak = reinterpret(T, largest)
+        iszero(offAxis) && isfinite(peak) ? peak : maximum(evalMagnitude, coeffs)
+    else
+        maximum(evalMagnitude, coeffs)
     end
     if T <: IEEE754Float && isinf(scalar) && all(isfinite, coeffs)
+        #> Selection normally validates the input. Preserve the error order here too.
+        checkPauliOpForm(h, checkForm; requireSanitized=true)
         throw(OverflowError("The largest coefficient magnitude overflows `$T`."))
     end
 
@@ -1856,7 +1881,7 @@ function curtail(h::PauliSum{T}, tolerance::Real=(T<:AbstractFloat ? 8eps(T) : z
         adaptMul(tolerance, scalar)
     end
 
-    PauliSum(h, checkForm && !relative) do term
+    PauliSum(h, checkForm) do term
         value = evalMagnitude(term.second)
         inclusive ? value >= threshold : value > threshold
     end

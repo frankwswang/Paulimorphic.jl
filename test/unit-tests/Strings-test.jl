@@ -326,6 +326,14 @@ end
         end
         @test PauliStr(src) == PauliStr(n, symY, negImg)
         @test src == before
+
+        #> Selection must handle zero sites, full words and a final partial word.
+        h = PauliSum([src], 1)
+        @test PauliSum(Returns(true), h, false) == h
+        if !iszero(n % w)
+            h.str[begin] = src
+            @test_throws ArgumentError PauliSum(Returns(false), h, false)
+        end
     end
 
     #> A padding bit must not become an X on the second site or conceal a merge.
@@ -362,6 +370,8 @@ end
         @test_throws ArgumentError PauliSum(_->true, h, check)
         @test_throws ArgumentError PauliSum(_->false, h, check)
         @test_throws ArgumentError curtail(h, 3; checkForm=check)
+        @test_throws ArgumentError curtail(h, 3; relative=true, checkForm=check)
+        @test_throws ArgumentError curtail(h, 0; relative=true, checkForm=check)
 
         clean = PauliSum([pauli"I", pauli"X"], [1, 2])
         @test_throws ArgumentError PauliSum(clean, check) do p
@@ -369,6 +379,11 @@ end
             true
         end
     end
+    #> Reject an invalid input even when the relative magnitude would overflow.
+    bad = PauliSum([pauli"X"], complex(floatmax(Float64), floatmax(Float64)))
+    only(bad.str).z[end] |= UInt(2)
+    @test_throws ArgumentError curtail(bad, 1; relative=true)
+    @test_throws ArgumentError curtail(bad, 1; relative=true, checkForm=false)
     sanitize!(h)
     r = PauliSum(p->p.second == 1, h, false)
     @test only(r.str) === first(h.str) && only(r.coeff) == 1
@@ -1006,6 +1021,10 @@ end
 #> `countWeight`
 @test countWeight(PauliStr(0)) == countWeight(pauli"III") == 0
 @test countWeight(pauli"XIZ") == 2
+let w = 8sizeof(UInt)
+    @test countWeight(PauliStr(w, symY)) == w
+    @test countWeight(PauliStr(16w + 1, symY)) == 16w + 1
+end
 @test countWeight(PauliStr(pauli"XIZ", 100)) == 2  #> Padding does not change the weight
 
 #> `isHermitian`
@@ -1322,6 +1341,20 @@ end
         infSum = PauliSum([pauli"X"], [T(Inf)])
         @test curtail(infSum, T(0.5); relative=true) == PauliSum(T)
         @test curtail(infSum, T(0.5); relative=true, inclusive=true) == infSum
+    end
+
+    #> A relative threshold can be set by either axis or a general complex term.
+    for T in (Float32, Float64)
+        t = nextfloat(zero(T))
+        hAxis = PauliSum(T, [pauli"I", pauli"Z", pauli"X"])
+        hAxis.coeff .= (complex(-t, -zero(T)), complex(zero(T), 2t), zero(Complex{T}))
+        @test curtail(hAxis, T(0.5); relative=true) == PauliSum([pauli"Z"], 2t*im)
+        kept = curtail(hAxis, T(0.5); relative=true, inclusive=true)
+        @test kept.str == [pauli"I", pauli"Z"]
+        hAxis.coeff .= (one(T), -one(T), complex(one(T), one(T)))
+        @test only(curtail(hAxis, T(0.75); relative=true).str) == pauli"X"
+        hAxis.coeff[end] = complex(T(NaN), zero(T))
+        @test curtail(hAxis, T(0.5); relative=true) == PauliSum(T)
     end
 
     #> A tiny nonzero tolerance still requires the maximum magnitude

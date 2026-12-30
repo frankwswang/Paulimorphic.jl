@@ -1029,7 +1029,7 @@ end
 #> A nonzero finite `x` is an integer multiple of 2^getBase2Exponent(x). `exponent` reads 
 #> the stored exponent, whereas `frexp(::BigFloat)` rounds to `precision(BigFloat)` first 
 #> and may return an exponent that is too large by one.
-getBase2Exponent(x::Union{IEEE754Float, BigFloat}) = exponent(x) + 1 - precision(x)
+getBase2Exponent(x::AbstractFloat) = exponent(x) + 1 - precision(x)
 
 
 #> Return the active exponent range for finite nonzero `BigFloat` values in Julia's 
@@ -1098,6 +1098,14 @@ end
 #> `xpn == getBase2Exponent(x)`. For `BigFloat`, `limits` gives the active exponent 
 #> range in Julia's convention. The integer itself may exceed that range.
 getMantissa(x::IEEE754Float, xpn::Int) = Int64(ldexp(x, -xpn))
+
+function getMantissa(x::AbstractFloat, xpn::Int)
+    #> A custom binary format may lack the exponent range for its own significand.
+    scaled = ldexp(x, -xpn)
+    isfinite(scaled) && ldexp(scaled, xpn) == x ||
+        throw(DomainError(x, "Cannot extract the binary significand exactly."))
+    BigInt(scaled)
+end
 
 function getMantissa(x::BigFloat, xpn::Int, 
                      limits::UnitRange{Int}=getBigFloatExponentRange())
@@ -1179,16 +1187,18 @@ function isSumZero(f::F, ::Type{R}, arr::AbstractArray
     iszero(carry)
 end
 
-#> `BigFloat` exponents are practically unbounded, so the terms are sorted, not binned.
-function isSumZero(f::F, ::Type{BigFloat}, arr::AbstractArray, 
-                   limits::UnitRange{Int}=getBigFloatExponentRange()
-                   ) where {F<:AbstractCallable}
+#> Sorting accommodates arbitrary exponent gaps in `BigFloat` and custom binary formats.
+function isSumZero(f::F, ::Type{R}, arr::AbstractArray,
+                   limits::Union{Nothing, UnitRange{Int}}=
+                       R === BigFloat ? getBigFloatExponentRange() : nothing
+                   ) where {F<:AbstractCallable, R<:AbstractFloat}
     terms = Tuple{Int, BigInt}[]
     for item in arr
-        x = convert(BigFloat, f(item))
+        x = convert(R, f(item))
         iszero(x) && continue
         xpn = getBase2Exponent(x)
-        push!(terms, ( xpn, getMantissa(x, xpn, limits) ))
+        m = isnothing(limits) ? getMantissa(x, xpn) : getMantissa(x, xpn, limits)
+        push!(terms, (xpn, m))
     end
     sort!(terms, by=first)
 

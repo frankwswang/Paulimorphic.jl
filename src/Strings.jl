@@ -2488,6 +2488,10 @@ For `op::PauliSum{BigFloat}`, this function keeps the MPFR exponent range fixed 
 the call. Every finite nonzero imaginary contribution must lie within that range; an 
 out-of-range contribution can raise a `DomainError`.
 
+For custom binary floating-point types, testing exact cancellation may require 
+base-two `exponent` and `precision`, exact scaling by `ldexp` to extract the integer 
+significand, and exact conversion of that integer to `BigInt`.
+
 # Comparison with the operator adjoint
 Suppose [`isCanonical(op, true)`](@ref `isCanonical`) returns `true`, so that `op` is in 
 the simplified form and is sanitized. If the conjugate of every stored coefficient is 

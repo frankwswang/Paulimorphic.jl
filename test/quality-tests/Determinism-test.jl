@@ -15,7 +15,34 @@ using Paulimorphic: adaptAdd, adaptMul, finishNeumaierSum, neumaierSum
 #> accumulation order. The constants are tied to the implemented algorithms: a deliberate 
 #> change of an algorithm must regenerate them.
 
+#> Exercise the generic binary floating-point methods with known exact inputs.
+struct TestBinaryFloat <: AbstractFloat
+    value::Float64
+end
+
+Base.:(==)(x::TestBinaryFloat, y::TestBinaryFloat) = x.value == y.value
+Base.:-(x::TestBinaryFloat) = TestBinaryFloat(-x.value)
+Base.:+(x::TestBinaryFloat, y::TestBinaryFloat) = TestBinaryFloat(x.value + y.value)
+Base.isfinite(x::TestBinaryFloat) = isfinite(x.value)
+Base.exponent(x::TestBinaryFloat) = exponent(x.value)
+Base.precision(x::TestBinaryFloat) = precision(x.value)
+Base.ldexp(x::TestBinaryFloat, k::Integer) = TestBinaryFloat(ldexp(x.value, k))
+Base.BigInt(x::TestBinaryFloat) = BigInt(x.value)
+
 @testset "Determinism Test" begin
+
+@testset "Storage order of custom binary floating-point contributions" begin
+    T = TestBinaryFloat
+    h = PauliSum([pauli"I", pauli"X", pauli"Y", pauli"Z"], T(1))
+    fill!(h.str, pauli"X")
+    #> Only the first order permits adjacent cancellation. The last has a tiny residue.
+    d = 0x1p-70
+    for (y, expected) in (((1, -1, d, -d), true), ((1, d, -1, -d), true),
+                          ((1, d, -1, -d/2), false))
+        h.coeff .= complex.(T(0), T.(y))
+        @test isHermitian(h) == expected
+    end
+end
 
 @testset "isHermitian storage order" begin
     h = PauliSum(Float64, [pauli"I", pauli"X", pauli"Y", pauli"Z"])

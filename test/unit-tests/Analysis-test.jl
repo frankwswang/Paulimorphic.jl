@@ -109,11 +109,12 @@ using Paulimorphic
         @test last(getFrustrationInfo(h, 2.0; inclusive=true)) == [(1, 2)]
         @test isempty(last(getFrustrationInfo(h, nextfloat(2.0); inclusive=true)))
 
-        setprecision(BigFloat, 256) do
-            hBig = PauliSum([X, Z], Complex{BigFloat}[10 - 10im, 5 + 5im])
-            @test isempty(last(getFrustrationInfo(hBig, 100)))
-            @test last(getFrustrationInfo(hBig, 100; inclusive=true)) == [(1, 2)]
-        end
+        #> Squaring the exact product requires wider arithmetic than the inputs.
+        m = typemax(Int128)
+        h = PauliSum([X, Z], [m, one(m)])
+        @test isempty(last(getFrustrationInfo(h, big(m))))
+        @test last(getFrustrationInfo(h, big(m); inclusive=true)) == [(1, 2)]
+        @test last(getFrustrationInfo(h, big(m) - 1)) == [(1, 2)]
 
         for T in (Float16, Float32, Float64)
             tiny = floatmin(T)
@@ -139,41 +140,19 @@ using Paulimorphic
         h = PauliSum([X, Z], Float32[0, 1], false)
         @test isempty(last(getFrustrationInfo(h, nextfloat(0.0); inclusive=true)))
 
-        setprecision(BigFloat, 256) do
-            #> These three distinct coefficients coincide when rounded to Float64
-            x = one(BigFloat)
-            for a in (prevfloat(x), x, nextfloat(x))
-                h = PauliSum([X, Z], [a, x])
-                @test isempty(last(getFrustrationInfo(h, x))) == (a <= x)
-                @test isempty(last(getFrustrationInfo(h, x; inclusive=true))) == (a < x)
-            end
-
-            #> The components of the product round separately at the working precision
-            h = PauliSum([X, Z], [nextfloat(x), x])
-            setprecision(BigFloat, 8) do
-                @test isempty(last(getFrustrationInfo(h, 1)))
-                @test last(getFrustrationInfo(h, 1; inclusive=true)) == [(1, 2)]
-            end
-
-            #> Neither coefficient can be represented faithfully in Float64
-            large = ldexp(x, 1500)
-            small = inv(large)
-            h = PauliSum([X, Z], [large, small])
-            @test isempty(last(getFrustrationInfo(h, 1)))
-            @test last(getFrustrationInfo(h, 1; inclusive=true)) == [(1, 2)]
-            h = PauliSum([X, Z], [x, small])
-            @test last(getFrustrationInfo(h)) == [(1, 2)]
-            @test isempty(last(getFrustrationInfo(h, small)))
-            h = PauliSum([X, Z], [x, zero(x)], false)
-            @test isempty(last(getFrustrationInfo(h, small; inclusive=true)))
+        #> These three distinct coefficients coincide when rounded to Float32.
+        for a in (prevfloat(1.0), 1.0, nextfloat(1.0))
+            h = PauliSum([X, Z], [a, 1.0])
+            @test isempty(last(getFrustrationInfo(h, 1f0))) == (a <= 1)
+            @test isempty(last(getFrustrationInfo(h, 1f0; inclusive=true))) == (a < 1)
         end
     end
 
     @testset "Edge weights outside the range of squared thresholds" begin
-        for T in (Float64, BigFloat), k in (-400, 400)
-            a = ldexp(one(T), k)
+        for k in (-400, 400)
+            a = ldexp(1.0, k)
             h = PauliSum([X, Z], [complex(a, a), complex(a, -a)])
-            weight = ldexp(one(T), 2k + 1)
+            weight = ldexp(1.0, 2k + 1)
             @test isempty(last(getFrustrationInfo(h, weight)))
             @test last(getFrustrationInfo(h, weight; inclusive=true)) == [(1, 2)]
             @test last(getFrustrationInfo(h, prevfloat(weight))) == [(1, 2)]
@@ -181,20 +160,17 @@ using Paulimorphic
     end
 
     @testset "The rounded product determines the edge at low precision" begin
-        #> At four bits the exact product is halfway between 1 and 1.125
-        h = PauliSum([X, Z], BigFloat[1.0625, 1])
-        setprecision(BigFloat, 4) do
-            setrounding(BigFloat, RoundNearest) do
-                @test isempty(last(getFrustrationInfo(h, 1)))
-            end
-            setrounding(BigFloat, RoundUp) do
-                @test last(getFrustrationInfo(h, 1)) == [(1, 2)]
-            end
+        #> The exact product lies between one and the midpoint to its successor.
+        for T in (Float16, Float32, Float64)
+            x = one(T)
+            h = PauliSum([X, Z], [prevfloat(x), nextfloat(x)])
+            @test isempty(last(getFrustrationInfo(h, 1)))
+            @test last(getFrustrationInfo(h, 1; inclusive=true)) == [(1, 2)]
         end
     end
 
     @testset "Finite and nonfinite coefficients in the same graph" begin
-        for T in (Float16, Float32, Float64, BigFloat)
+        for T in (Float16, Float32, Float64)
             h = PauliSum([Z, X, Y], T[1, 2, NaN], false)
             @test last(getFrustrationInfo(h; inclusive=true)) == [(1, 2)]
             @test last(getFrustrationInfo(h, 1)) == [(1, 2)]

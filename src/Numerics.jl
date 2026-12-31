@@ -915,10 +915,7 @@ Return `promote_type(C, T)` if both types are floating-point or both are exact, 
 `T` otherwise. For a complex input type, apply this rule to the component type and 
 return the corresponding complex type. Both `C` and `T` must be concrete.
 
-For built-in signed integer and rational types (including `BigInt` and 
-`Rational{BigInt}`) and fixed-width floating-point types (`Float16`, `Float32`, 
-and `Float64`), the returned type can losslessly represent every finite value of `T`. Using 
-the returned `BigFloat` to convert values may round them at the working precision.
+The returned type can losslessly represent every finite value of `T`.
 
 # Examples
 ```jldoctest
@@ -1035,63 +1032,6 @@ getBase2Exponent(x::AbstractFloat) = exponent(x) + 1 - precision(x)
 #> Return the active exponent range for finite nonzero `BigFloat` values in Julia's 
 #> convention. The bounds are independent of precision but may change between calls.
 getBigFloatExponentRange() = exponent(nextfloat(big"0.0")):exponent(prevfloat(big"Inf"))
-
-
-#> Check the exponent range of the `operands` for arithmetic evaluated in `C`. Each 
-#> operand in `operands` may be a real or complex number or a vector of such numbers.
-#> If `real(C) === BigFloat`, throw a `DomainError` whenever a finite nonzero 
-#> `IEEE754Float` or `BigFloat` component falls outside the active MPFR exponent 
-#> range. Otherwise, skip the check. Return `nothing` on success.
-#> Check all operands together before arithmetic or mutation to avoid repeated 
-#> queries of the exponent bounds and partial updates on validation failure. The 
-#> exponent range must remain unchanged throughout the operation.
-function checkOperandRange(::Type{C}, 
-                           operands::Vararg{Union{RealOrComplex, AbstractVector}, N}
-                           ) where {C<:RealOrComplex, N}
-    real(C) === BigFloat || return
-    all(xs -> real(eltype(xs)) <: IntegerOrRational, operands) && return
-    lo, hi = extrema(getBigFloatExponentRange())
-
-    #> `Float64` covers the other IEEE formats, including subnormals
-    coversIEEE = lo <= exponent(nextfloat(0.0)) && hi >= exponent(floatmax(Float64))
-    #> Specialize the check on each operand type, even in a mixed scalar/vector pair
-    foreach(operands) do xs
-        S = real(eltype(xs))
-        (S <: IntegerOrRational || (coversIEEE && S <: IEEE754Float)) && return
-        for x in xs, y in (x isa Real ? (x,) : reim(x))
-            if y isa Union{IEEE754Float, BigFloat} && isfinite(y) && !iszero(y)
-                e = exponent(y)
-                #> Report the exponent to avoid formatting an out-of-range BigFloat
-                lo <= e <= hi || throw(DomainError(e, "Exponent outside [$lo, $hi]."))
-            end
-        end
-    end
-end
-
-
-#> Return the representation of operand `x` for a binary arithmetic operation 
-#> evaluated in `C`. The return type is `C`, except that for `BigFloat` arithmetic, 
-#> integer components are converted to `BigInt` instead of `BigFloat` to avoid 
-#> premature rounding. In this case, the other operand must supply the `BigFloat` 
-#> components.
-#> For `BigFloat` arithmetic, built-in floating-point components are preserved 
-#> exactly, whereas rational components are rounded to the working precision.
-#> Set `checkRange` to `false` only if `checkOperandRange` has already validated 
-#> the operands under the same MPFR exponent range.
-function prepareOperand(::Type{C}, x::RealOrComplex{S}, checkRange::Bool=true
-                        ) where {C<:RealOrComplex, S<:Real}
-    if real(C) === BigFloat
-        S <: Integer && return accurateConvert(C <: Real ? BigInt : Complex{BigInt}, x)
-        checkRange && checkOperandRange(C, x)
-        if S <: IEEE754Float
-            #> Keep every IEEE input exact even at a lower working precision
-            p = precision(Float64)
-            C <: Real && return BigFloat(convert(S, x); precision=p)
-            return Complex(BigFloat(real(x); precision=p), BigFloat(imag(x); precision=p))
-        end
-    end
-    accurateConvert(C, x)
-end
 
 
 #> Return the signed integer `x / 2^xpn` for finite nonzero `x` and 
@@ -1218,7 +1158,10 @@ function isSumZero(f::F, ::Type{R}, arr::AbstractArray,
     iszero(total)
 end
 
-isSumZero(arr::AbstractArray{T}) where {T<:SignedReal} = isSumZero(identity, T, arr)
+function isSumZero(arr::AbstractArray{T}) where 
+                  {T<:Union{AbstractFloat, Signed, Rational{<:Signed} }}
+    isSumZero(identity, T, arr)
+end
 
 
 #> Represent the square of a finite nonzero value as m * 4^e without squaring in 

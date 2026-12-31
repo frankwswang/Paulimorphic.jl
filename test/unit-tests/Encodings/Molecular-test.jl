@@ -17,6 +17,23 @@ enc8 = toDiracEnc(genJordanWignerEnc(8))
 secEnc = formatSpinSectoredEnc(enc4, (2, 2))
 secEnc8 = formatSpinSectoredEnc(enc8, (4, 4))
 
+@testset "Integral coefficient types" begin
+    for T in (BigFloat, BigInt, Rational{BigInt}, Complex{BigFloat})
+        h, g = zeros(T, 1, 1), zeros(T, 1, 1, 1, 1)
+        @test_throws MethodError gen1BodyOperatorSum(enc2, h; checkInput=false)
+        @test_throws MethodError genNBodyOperatorSum(NormalOrder(), secEnc, g, 
+                                                     (false, false); checkInput=false)
+        @test_throws MethodError encodeElecHam(NormalOrder(), enc2, (h, g))
+        @test_throws MethodError formatMolecularInteData(PairedOrder(), (h, g))
+    end
+    U = Union{Float32, Float64}
+    h, g = Matrix{U}(undef, 1, 1), Array{U}(undef, 1, 1, 1, 1)
+    @test_throws ArgumentError gen1BodyOperatorSum(enc2, h; checkInput=false)
+    @test_throws ArgumentError genNBodyOperatorSum(NormalOrder(), secEnc, g, (false, false))
+    @test_throws ArgumentError encodeElecHam(NormalOrder(), enc2, (h, g))
+    @test_throws ArgumentError formatMolecularInteData(NormalOrder(), (h, g))
+end
+
 @testset "formatSpinSectoredEnc" begin
     @test length(first(secEnc).first) == 2
     trimmed = formatSpinSectoredEnc(secEnc8, (2, 3))

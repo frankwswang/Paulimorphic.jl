@@ -390,6 +390,7 @@ validate the structure of `orbInte` when `checkInput=true`:
   the `k`-th particle (checked via [`checkIntePairTransposition`](@ref)).
 
 !!! info
+    `orbInte` must have a concrete element type `C`, even with `checkInput=false`. 
     When `checkInput` is set to `true`, `enc` is also checked via 
     [`checkSpinSectoredEnc`](@ref), and each mode window is checked against the capacity of 
     its sector in `enc`.
@@ -411,6 +412,7 @@ function genNBodyOperatorSum(format::NBodyOrdering, enc::NTuple{2, PairwiseSumEn
                              idxPairSymm::NonEmptyTuple{Bool, M}=
                                           ntuple(_->false, Val(M+1)), 
                              checkInput::Bool=true) where {T<:SRealOrComplex, D, M}
+    checkConcreteType(T; explicitError=true)
     realT = (typeof∘inv∘one∘real)(T)
     cache = PauliTermDict{realT}()
     growNBodyOperators!(cache, format, enc, orbInte, spinSecConfig, iModeStart; 
@@ -528,6 +530,8 @@ element at the (one-based) index pair `(i, j)` is the coefficient of the product
 creation operator `oneSecEnc.second[begin+iModeStart+i-2]` and the annihilation operator 
 `oneSecEnc.first[begin+iModeStart+j-2]`.
 
+`orbInte` must have a concrete element type `C`, even with `checkInput=false`.
+
 This function is a specialization of [`genNBodyOperatorSum`](@ref) in the case of `N=1`, 
 for which the two operator orderings, [`PairedOrder`](@ref) and [`NormalOrder`](@ref), 
 coincide. When `checkInput` is set to `true`, `oneSecEnc` is validated via 
@@ -540,6 +544,7 @@ function gen1BodyOperatorSum(oneSecEnc::PairwiseSumEnc, orbInte::AbstractMatrix{
                              iModeStart::Integer=1; hermiticity::Bool=true, 
                              idxPairSymm::Bool=false, checkInput::Bool=true) where 
                             {T<:SRealOrComplex}
+    checkConcreteType(T; explicitError=true)
     idxPairSymm = (idxPairSymm,)
 
     if checkInput
@@ -681,6 +686,8 @@ spatial-orbital tensor pair `orbInte1B2B`, i.e., shorthand for
     encodeElecHam(format, enc, orbInte1B2B, orbInte1B2B, last(orbInte1B2B), 
                   checkEncoding; hermiticity, idxPairSymm)
 
+In both forms, all input integral tensors must share a concrete element type `C`.
+
 # Symmetry assertion
 In both method signatures of `encodeElecHam`, keyword argument `hermiticity` (`true` by 
 default) asserts the pairwise Hermiticity of all the input integral tensors (from 
@@ -701,6 +708,7 @@ function encodeElecHam(format::NBodyOrdering, enc::OptSpinSectoredEnc,
                        hermiticity::Bool=true, 
                        idxPairSymm::NTuple{2, Bool}=ntuple(_->(hermiticity && T<:Real), 2)
                        ) where {T<:SRealOrComplex}
+    checkConcreteType(T; explicitError=true)
     nOrbSpin1, nOrbSpin2 = size.(Ref(inte2BCross), (1, 3))
     crossERIShape = (nOrbSpin1, nOrbSpin1, nOrbSpin2, nOrbSpin2)
     if size(inte2BCross) != crossERIShape
@@ -762,7 +770,8 @@ encodeElecHam(format, enc, orbInte1B2B, orbInte1B2B, last(orbInte1B2B), checkEnc
 Validate the format of molecular integrals (`first(inteData)` as the one-body matrix and 
 `last(inteData)` as the two-body tensor) of a single spin sector and return `inteData` 
 unchanged to comply with the coefficient requirement for a second-quantized molecular 
-electronic Hamiltonian under the `NormalOrder` format.
+electronic Hamiltonian under the `NormalOrder` format. The two arrays must share a concrete 
+element type `C`.
 
 `nOrbital` sets the number of (spatial) orbitals in the sector to constrain the sizes of 
 tensors in `inteData` via [`checkNBodyInteTensor`](@ref), which also takes in `hermiticity` 
@@ -777,6 +786,7 @@ function formatMolecularInteData(::NormalOrder, inteData::MolInteTensor1B2B{T},
                                  hermiticity::Bool=true, 
                                  idxPairSymm::Bool=(hermiticity && T<:Real)) where 
                                 {T<:SRealOrComplex}
+    checkConcreteType(T; explicitError=true)
     inte1B, inte2B = inteData
     nOrbPair = (nOrbital, nOrbital)
     oneBodyPairSymm = (idxPairSymm,)
@@ -800,7 +810,8 @@ end
 Validate the format of molecular integrals (`first(inteData)` as the one-body matrix and 
 `last(inteData)` as the two-body tensor) of a single spin sector and return integral data 
 `(newInte1B, last(inteData))` that comply with the coefficient requirement for a 
-second-quantized molecular electronic Hamiltonian under the `PairedOrder` format.
+second-quantized molecular electronic Hamiltonian under the `PairedOrder` format. The two 
+input arrays must share a concrete element type `C`.
 
 `nOrbital` sets the number of (spatial) orbitals in the sector to constrain the sizes of 
 tensors in `inteData` via [`checkNBodyInteTensor`](@ref), which also takes in `hermiticity` 

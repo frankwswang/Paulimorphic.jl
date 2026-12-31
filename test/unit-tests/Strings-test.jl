@@ -5,9 +5,8 @@ using Paulimorphic: posRea, posImg, negRea, negImg, mul, sub, compareBits, absor
                     genPlainPauliStrKey, directOrderPauliStr, checkSiteCountMatch
 using Random
 
-if !isdefined(@__MODULE__, :withExponentRange)
-    include("../shared-functions/ExponentRange.jl")
-end
+struct TestCoeffFloat <: AbstractFloat end
+struct TestCoeffInteger <: Signed end
 
 @testset "Strings.jl" begin
 
@@ -389,6 +388,42 @@ end
     @test only(r.str) === first(h.str) && only(r.coeff) == 1
 end
 
+@testset "Fixed-width coefficient domain" begin
+    for T in (Int8, Int16, Int32, Int64, Int128)
+        @test T <: SignedReal && Rational{T} <: SignedReal
+    end
+    @test Union{Float16, Float32, Float64} <: SignedReal
+
+    #> A conversion target must be valid even for an empty sum.
+    h = PauliSum([pauli"X"], 1)
+    for T in (BigInt, Rational{BigInt}, BigFloat, TestCoeffFloat, TestCoeffInteger,
+              Rational{TestCoeffInteger}, Rational{Union{Int8, Int16}})
+        @test !(T <: SignedReal)
+        @test_throws MethodError PauliSum(T)
+        @test_throws ArgumentError PauliSum(T, PauliSum(Int))
+        @test_throws MethodError PauliSum(Float64, PauliStr[], T[])
+        @test_throws MethodError sumCoeffs(h, T)
+    end
+
+    #> Check the coefficient type before converting to the requested storage type.
+    for c in (big(1), big(1)//2, BigFloat(1), TestCoeffFloat(), TestCoeffInteger())
+        @test_throws MethodError PauliSum([pauli"X"], c)
+        @test_throws MethodError PauliSum(Float64, [pauli"X"], c)
+        @test_throws MethodError setCoeff!(h, c, 1)
+    end
+    mixed = Complex{Union{Int8, Int16}}(Int8(2), Int16(0))
+    @test_throws MethodError PauliSum([pauli"X"], mixed)
+    @test_throws MethodError PauliSum([pauli"X"], complex(big(1)))
+    @test_throws MethodError PauliSum(_->big(1), Int, h)
+    @test_throws MethodError PauliSum(_->TestCoeffFloat(), Float64, h)
+    @test_throws ArgumentError PauliSum(_->mixed, Int, h)
+    @test_throws ArgumentError PauliSum(Int, PauliStr[], Union{Int8, Int16}[])
+    @test_throws ArgumentError PauliSum(PauliStr[], Union{Int8, Int16}[])
+    @test_throws MethodError absorbPhases!([pauli"iX"], Complex{BigInt}[1])
+    @test_throws MethodError sortStrings!([pauli"X"], BigFloat[1])
+    @test only(h.coeff) == 1
+end
+
 @testset "PauliSum with a coefficient map" begin
     h = PauliSum([pauli"I", pauli"X"], [1 + 2im, 3])
     seen = Complex{Int}[]
@@ -404,7 +439,9 @@ end
     @test PauliSum(imag, Int, h) == PauliSum([pauli"I"], 2)
     @test PauliSum(imag, Int, h, false).coeff == Complex{Int}[2, 0]
     @test PauliSum(error, Float64, PauliSum(Int)) isa PauliSum{Float64}
-    @test_throws ArgumentError PauliSum(error, Signed, h)
+    @test_throws MethodError PauliSum(error, Signed, h)
+    @test_throws ArgumentError PauliSum(error, Union{Int8, Int16}, h)
+    @test_throws MethodError PauliSum(_ -> big(1), Int, h)
 
     #> The stored coefficient reaches f before the string's phase is absorbed.
     h.str[begin].phase = posImg
@@ -418,6 +455,7 @@ end
     raw.str[begin] = pauli"X"
     @test PauliSum(Int, raw) == PauliSum([pauli"X"], 1)
     @test_throws InexactError PauliSum(identity, Int, raw)
+    @test_throws MethodError PauliSum(_ -> big(1), Int, raw)
     @test PauliSum(identity, Float32, raw) == PauliSum([pauli"X"], 1.0f0)
     @test_throws OverflowError PauliSum(_ -> 64, Int8, raw)
     @test raw.coeff == ComplexF64[0.5, 0.5]
@@ -438,11 +476,11 @@ end
     @test r.str[1] !== h.str[2]     #> Strings are rebuilt
     @test PauliSum(Float64, h) == h #> Equal result for the same `T`
     @test_throws InexactError PauliSum(Int, PauliSum([pauli"X"], [0.5]))
-    @test_throws MethodError PauliSum(Bool, h)
-    @test_throws MethodError PauliSum(UInt8, h)
-    @test_throws MethodError PauliSum(Rational{UInt8}, h)
-    @test_throws ArgumentError PauliSum(AbstractFloat, [pauli""])
-    @test_throws ArgumentError PauliSum(Rational{<:Signed}, [pauli""])
+    @test_throws ArgumentError PauliSum(Bool, h)
+    @test_throws ArgumentError PauliSum(UInt8, h)
+    @test_throws ArgumentError PauliSum(Rational{UInt8}, h)
+    @test_throws MethodError PauliSum(AbstractFloat, [pauli""])
+    @test_throws MethodError PauliSum(Rational{<:Signed}, [pauli""])
     #> Sign-less coefficient inputs are rejected at dispatch (`im` is a `Complex{Bool}`)
     @test_throws MethodError PauliSum(Float64, [pauli"X"], im)
     @test_throws MethodError PauliSum([pauli"X"], [true])
@@ -482,47 +520,17 @@ end
     foreach(c->Paulimorphic.updateNeuAccumulator!(termDict, pauli"X"=>c), (1e308, 1e308))
     @test Paulimorphic.combinePauliTerms!(termDict).coeff == [Inf]
 
-    #> Only a merge rounds the stored inputs to the current accumulation precision.
-    vals = [BigFloat(1025; precision=64), BigFloat(-1024; precision=32)]
-    distinct = setprecision(BigFloat, 8) do
-        @test countStrings(PauliSum(fill(pauli"X", 2), vals)) == 0
-        h = PauliSum([pauli"X", pauli"Z"], vals)
-        @test iszero(sumCoeffs(h))
-        h
-    end
-    setprecision(BigFloat, 11) do
-        @test sumCoeffs(distinct) == 1
-        @test only(PauliSum(fill(pauli"X", 2), vals).coeff) == 1
-    end
-
-    setprecision(BigFloat, 8) do
-        #> Only the selected terms count towards a sum
-        selected = @inferred sumCoeffs(t->real(t.second) > 0, distinct)
-        @test selected == 1025 && precision(real(selected)) == 64
-        @test iszero(@inferred sumCoeffs(_->false, distinct))
-        @test precision(real(@inferred sumCoeffs(distinct))) == 8
-
-        #> The dictionary retains a lone term until another one is added to its key
-        cache = Paulimorphic.PauliTermDict{BigFloat}()
-        Paulimorphic.updateNeuAccumulator!(cache, pauli"X"=>first(vals))
-        lone = only(Paulimorphic.combinePauliTerms!(cache).coeff)
-        @test lone == 1025 && precision(real(lone)) == 64
-        for x in vals
-            Paulimorphic.updateNeuAccumulator!(cache, pauli"X"=>x)
-        end
-        @test iszero(countStrings(Paulimorphic.combinePauliTerms!(cache)))
-
-        #> Accumulate exact terms before converting either component to BigFloat
-        q = big(258)//257
-        c = complex(q, -q)
-        exact = PauliSum([pauli"X"], [c])
-        @test (@inferred sumCoeffs(exact, BigFloat)) == complex(1, -1)
-        @test only(PauliSum(BigFloat, exact).coeff) == complex(1, -1)
-        merged = PauliSum(BigFloat, fill(pauli"X", 2), [q, -one(q)])
-        @test only(merged.coeff) == 255//65536
-        separate = PauliSum([pauli"X", pauli"Z"], [q, -one(q)])
-        @test sumCoeffs(separate, BigFloat) == 255//65536
-    end
+    #> The rational increment is lost if the inputs are rounded to Float32 first.
+    q = (2^24 + 1) // 2^24
+    exact = PauliSum([pauli"X"], complex(q, -q))
+    @test (@inferred sumCoeffs(exact, Float32)) == complex(1, -1)
+    @test only(PauliSum(Float32, exact).coeff) == complex(1, -1)
+    merged = PauliSum(Float32, fill(pauli"X", 2), [q, -one(q)])
+    @test only(merged.coeff) == 2.0^-24
+    separate = PauliSum([pauli"X", pauli"Z"], [q, -one(q)])
+    @test sumCoeffs(separate, Float32) == 2.0^-24
+    @test (@inferred sumCoeffs(t->real(t.second) > 0, separate)) == q
+    @test iszero(@inferred sumCoeffs(_->false, separate))
 
     #> Sub-`T` cancellation survives the extended-precision merge (accuracy-contract pin)
     @test PauliSum(Float32, fill(pauli"X", 2), [1.0 + 2.0^-26, -1.0]).coeff == 
@@ -540,8 +548,8 @@ end
     @test_throws OverflowError PauliSum(fill(pauli"X", 2), Int8[100, 100])
     @test PauliSum(Int, fill(pauli"X", 2), Int8[100, 100]) == PauliSum([pauli"X"], [200])
     @test_throws OverflowError PauliSum(fill(pauli"X", 2), [typemax(Int)//1, 1//1])
-    @test PauliSum(fill(pauli"X", 2), [big(typemax(Int)), big(1)]).coeff == 
-          [big(typemax(Int)) + 1]
+    @test PauliSum(Int128, fill(pauli"X", 2), [typemax(Int), 1]).coeff ==
+          [Int128(typemax(Int)) + 1]
     @test_throws OverflowError PauliSum([pauli"-X"], [typemin(Int)])
     @test_throws OverflowError PauliSum([pauli"-X"], [typemin(Int8)])
     @test PauliSum(Int, [pauli"-X"], [typemin(Int8)]) == PauliSum([pauli"X"], [128])
@@ -655,12 +663,10 @@ end
 end
 
 @testset "setCoeff!" begin
-    setprecision(BigFloat, 8) do
-        q = big(258)//257
-        hBig = PauliSum(BigFloat, [pauli"X"])
-        @test setCoeff!(hBig, q, 1).second == 1
-        @test setCoeff!(hBig, complex(q, -q), 1).second == complex(1, -1)
-    end
+    q = (2^24 + 1) // 2^24
+    h32 = PauliSum(Float32, [pauli"X"])
+    @test setCoeff!(h32, q, 1).second == 1
+    @test setCoeff!(h32, complex(q, -q), 1).second == complex(1, -1)
 
     h = PauliSum([pauli"XX", pauli"IZ", pauli"ZI"], [1.0, 2.0, 3.0])
     #> Canonical order (weight, then highest differing site): ZI, IZ, XX
@@ -859,14 +865,13 @@ end
 end
 
 @testset "Stored coefficient equality" begin
-    setprecision(BigFloat, 8) do
-        a = PauliSum([pauli"X"], BigFloat(1025; precision=64))
-        b = PauliSum([pauli"X"], 1025//1)
-        c = PauliSum([pauli"X"], 1024//1)
-        @test a == b && b == a && a != c && c != a
-        @test isequal(a, b) && !isequal(a, c)
-        @test haskey(Dict(a => 1), b)
-    end
+    a = PauliSum([pauli"X"], 1.0f0)
+    b = PauliSum([pauli"X"], 1//1)
+    c = PauliSum([pauli"X"], (2^24 + 1) // 2^24)
+    @test a == b && b == a && a != c && c != a
+    @test isequal(a, b) && !isequal(a, c)
+    @test haskey(Dict(a => 1), b)
+
     a = PauliSum([pauli"X"], complex(1.0, 0.0))
     b = PauliSum([pauli"X"], complex(1.0, -0.0))
     @test a == b && !isequal(a, b)
@@ -954,8 +959,7 @@ end
 
     #> A unit coefficient (`isone` also holds for `1 - 0im`) takes the converted phase 
     #> value, which equals the product bit for bit: its zero part is `+0.0` either way
-    for C in (ComplexF16, ComplexF32, ComplexF64, Complex{BigFloat}, Complex{Int8}, 
-              Complex{Rational{Int}}), 
+    for C in (ComplexF16, ComplexF32, ComplexF64, Complex{Int8}, Complex{Rational{Int}}),
         unit in (C(1, 0), C(1, -0.0)), phase in (posImg, negRea, negImg)
         strs, storage = [PauliStr(1, symX, phase)], [unit]
         phaseVal = convert(C, evalPhase(phase))
@@ -1085,7 +1089,7 @@ setCoeff!(hStr, 2im, 1)                        #> `hStr` represents `-2*Z`
     h.str .= (pauli"i", pauli"-Z", pauli"-iII", pauli"Z")
     @test isHermitian(h)
 
-    for T in (Int8, Int64, Int128, BigInt, Rational{Int8}, Rational{BigInt})
+    for T in (Int8, Int64, Int128, Rational{Int8}, Rational{Int128})
         h = PauliSum(T, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
         fill!(h.str, pauli"X")
         h.coeff .= (100im, 100im, -99im, -101im)
@@ -1116,17 +1120,12 @@ setCoeff!(hStr, 2im, 1)                        #> `hStr` represents `-2*Z`
     h.coeff .= (0.5im, 0.25im, -0.75im)
     @test isHermitian(h)
 
-    h = PauliSum(BigFloat, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
+    #> The first two denominators are coprime and their product exceeds typemax(Int128).
+    n = typemax(Int128)
+    q, r = 1//n, 1//(n-1)
+    h = PauliSum(Rational{Int128}, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
     fill!(h.str, pauli"X")
-    x, y = BigFloat(1025, precision=64), BigFloat(-1024, precision=32)
-    h.coeff .= (complex(0, x), complex(0, y), -im, 0)
-    setprecision(BigFloat, 8) do
-        @test isHermitian(h)
-        h.coeff[begin+2] = 0
-        @test !isHermitian(h)
-    end
-    a, b = floatmax(BigFloat), floatmin(BigFloat)
-    h.coeff .= (complex(0, a), complex(0, b), complex(0, -a), complex(0, -b))
+    h.coeff .= complex.(0, (q, r, -q, -r))
     @test isHermitian(h)
     h.coeff[end] = 0
     @test !isHermitian(h)
@@ -1142,27 +1141,6 @@ setCoeff!(hStr, 2im, 1)                        #> `hStr` represents `-2*Z`
         @test !isHermitian(h)
         h.coeff .= (im, c)
         @test !isHermitian(h)
-    end
-end
-
-@testset "Hermiticity with restricted BigFloat exponents" begin
-    h = PauliSum(BigFloat, [pauli"X", pauli"Y", pauli"Z"])
-    fill!(h.str, pauli"X")
-    x = BigFloat(65536; precision=8)
-    fill!(h.coeff, complex(0, x))
-    withExponentRange(emin=16) do
-        @test !isHermitian(h)
-    end
-
-    #> The phase of the last string supplies the negative sign.
-    h.str[end] = pauli"-iX"
-    h.coeff .= (im, im, 2)
-    withExponentRange(emax=8) do
-        @test isHermitian(h)
-    end
-    h.coeff[end] = 256
-    withExponentRange(emax=8) do
-        @test_throws DomainError isHermitian(h)
     end
 end
 
@@ -1283,23 +1261,17 @@ end
     hBig = PauliSum([pauli"X", pauli"Z"], [typemax(Int), 1])
     @test_throws OverflowError sumCoeffs(hBig)
     @test sumCoeffs(hBig, Int128) == Complex{Int128}(typemax(Int)) + 1
-    #> A non-concrete `R` is rejected by the core-type check, whatever the core type of `h`
-    @test_throws "core data type" sumCoeffs(h, Signed)
-    @test_throws "core data type" sumCoeffs(h, AbstractFloat)
-    @test_throws "core data type" sumCoeffs(PauliSum([pauli"X"], [3]), AbstractFloat)
-    @test_throws ArgumentError sumCoeffs(h, Rational{<:Signed})
+    #> Unsupported types fail at dispatch. A union of supported types is not concrete.
+    @test_throws MethodError sumCoeffs(h, Signed)
+    @test_throws MethodError sumCoeffs(h, AbstractFloat)
+    @test_throws MethodError sumCoeffs(h, Rational{<:Signed})
+    @test_throws ArgumentError sumCoeffs(h, Union{Int8, Int16})
 
     #> `checkForm` (`true` by default): the accumulation follows the term order of `h`, so 
     #> a sum that is not in the canonical form is rejected unless the check is lifted
     #>> Canonical subsets of a canonical sum are accepted
     @test sumCoeffs(curtail(h, 2.0)) == Complex(5.0)
     #>> Retained zeros count as summands even when the operator is in canonical form
-    setprecision(BigFloat, 8) do
-        x = BigFloat(1025; precision=64)
-        withZero = PauliSum([pauli"X", pauli"Z"], [x, zero(BigFloat)], false)
-        @test sumCoeffs(withZero) == 1024
-        @test sumCoeffs(PauliSum(withZero)) == 1025
-    end
     hs = PauliSum([pauli"X", pauli"Z"], [1.0, 2.0])
     setCoeff!(hs, 0.0, 1)
     @test isCanonical(hs) && sumCoeffs(hs) == sumCoeffs(PauliSum(hs)) == Complex(1.0)
@@ -1383,9 +1355,9 @@ end
 
     #> Multiplication by one at the working precision would round 257 down to 256
     setprecision(BigFloat, 8) do
-        hBig = PauliSum([pauli"X"], [BigFloat(256)])
+        h256 = PauliSum([pauli"X"], [256.0])
         tolerance = BigFloat(257; precision=64)
-        @test curtail(hBig, tolerance; inclusive=true) == PauliSum(BigFloat)
+        @test curtail(h256, tolerance; inclusive=true) == PauliSum(Float64)
     end
 
     @testset "Unit maximum magnitude" begin
@@ -1405,11 +1377,11 @@ end
 
         #> At eight bits of working precision, multiplying 257//256 by one gives 1
         setprecision(BigFloat, 8) do
-            hOne = PauliSum([pauli"X"], [one(BigFloat)])
+            hOne = PauliSum([pauli"X"], [1.0])
             tol = BigFloat(257//256; precision=64)
             absolute = curtail(hOne, tol; relative=false, inclusive=true)
             relative = curtail(hOne, tol; relative=true, inclusive=true)
-            @test absolute == relative == PauliSum(BigFloat)
+            @test absolute == relative == PauliSum(Float64)
         end
     end
 

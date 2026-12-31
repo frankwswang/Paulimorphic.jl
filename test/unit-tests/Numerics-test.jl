@@ -1,56 +1,14 @@
 using Test
-using Paulimorphic: @pauli_str, PauliSum, countStrings, curtail
 using Paulimorphic: neumaierStep, neumaierAdd, neumaierSum, evalMagnitude, extendType
 using Paulimorphic: adaptAdd, adaptMul, adaptConj, adaptNeg, condNeg, toBitIntData
 using Paulimorphic: checkEqual, checkNeg, checkConj, finishNeumaierSum, evalHypotenuse
-using Paulimorphic: accurateApply, genComplex, isSumZero, prepareOperand
+using Paulimorphic: accurateApply, genComplex, isSumZero
 
 if !isdefined(@__MODULE__, :withExponentRange)
     include("../shared-functions/ExponentRange.jl")
 end
 
 @testset "Numerics.jl" begin
-    @testset "prepareOperand" begin
-        setprecision(BigFloat, 8) do
-            @test (@inferred prepareOperand(BigFloat, 257)) isa BigInt
-            z = @inferred prepareOperand(Complex{BigFloat}, complex(257, -257))
-            @test z isa Complex{BigInt} && z == complex(257, -257)
-            @test prepareOperand(BigFloat, 257.0) == 257
-            @test prepareOperand(BigFloat, 258//257) == 1
-            @test prepareOperand(BigFloat, BigFloat(1025; precision=64)) == 1025
-            @test prepareOperand(Complex{BigFloat}, 257.0f0) == complex(257, 0)
-            @test_throws InexactError prepareOperand(BigFloat, complex(257.0, 1.0))
-            @test prepareOperand(ComplexF64, 3) === ComplexF64(3)
-        end
-
-        @testset "MPFR input range" begin
-            large = BigFloat(256)
-            small = BigFloat(2.0^-10)
-            withExponentRange(emin=-8, emax=8) do
-                for F in (Float16, Float32, Float64)
-                    for x in (F(2.0^-9), F(-255), F(-0.0), F(Inf), F(NaN))
-                        @test isequal(prepareOperand(BigFloat, x), x)
-                    end
-                    @test_throws DomainError prepareOperand(BigFloat, F(256))
-                    z = complex(F(1), F(-2.0^-10))
-                    @test_throws DomainError prepareOperand(Complex{BigFloat}, z)
-                end
-                @test_throws DomainError prepareOperand(BigFloat, large)
-                @test_throws DomainError prepareOperand(BigFloat, small)
-                @test prepareOperand(BigFloat, 257) isa BigInt
-                @test prepareOperand(BigFloat, 257//256) == 257 / 256
-                @test_throws DomainError prepareOperand(BigFloat, prevfloat(2.0^-9))
-                for p in (8, 256)
-                    setprecision(BigFloat, p) do
-                        @test prepareOperand(BigFloat, prevfloat(256.0)) == prevfloat(256.0)
-                        @test_throws DomainError prepareOperand(BigFloat, 256.0)
-                    end
-                end
-            end
-            @test prepareOperand(BigFloat, large) === large
-        end
-    end
-
     @testset "`adaptAdd` and `adaptMul`" begin
         function agrees(f, op, a, b)
             actual, expected = f(a, b), op(a, b)
@@ -938,9 +896,6 @@ end
                 @test hypot(x, y) == 258
                 @test evalMagnitude(z) == evalMagnitude(complex(y, x)) == 256
                 @test precision(evalMagnitude(z)) == 8
-                h = PauliSum([pauli"X"], [z])
-                @test countStrings(curtail(h, 256)) == 0
-                @test countStrings(curtail(h, 256; inclusive=true)) == 1
             end
             z = complex(BigFloat(Inf), BigFloat(NaN))
             @test evalMagnitude(z) == Inf
@@ -978,9 +933,13 @@ end
     end
 
     @testset "extendType" begin
-        @test_throws ArgumentError extendType(AbstractFloat, Float32)
-        @test_throws ArgumentError extendType(Int, Signed)
-        @test_throws ArgumentError extendType(Float64, Complex{AbstractFloat})
+        @test_throws MethodError extendType(AbstractFloat, Float32)
+        @test_throws MethodError extendType(Int, Signed)
+        @test_throws MethodError extendType(Float64, Complex{AbstractFloat})
+        @test_throws ArgumentError extendType(Union{Int8, Int16}, Int32)
+        @test_throws MethodError extendType(BigInt, Int)
+        @test_throws MethodError extendType(Float32, Complex{BigFloat})
+        @test_throws MethodError extendType(Rational{BigInt}, Rational{Int})
         #> Same category (both floating-point or both exact): promoted; otherwise, `T`
         @test extendType(Float32, Float64) === extendType(Float64, Float32) === Float64
         @test extendType(Int16, Rational{Int8}) === Rational{Int16}
@@ -995,7 +954,7 @@ end
         #> constructors of `PauliSum` and in `mul`), so every method must be inferable
         @test (@inferred extendType(Int, Float64)) === Float64
         @test (@inferred extendType(Float64, ComplexF64)) === ComplexF64
-        @test (@inferred extendType(Float32, Complex{BigFloat})) === Complex{BigFloat}
+        @test (@inferred extendType(Float32, ComplexF16)) === ComplexF32
     end
 
     @testset "toBitIntData" begin

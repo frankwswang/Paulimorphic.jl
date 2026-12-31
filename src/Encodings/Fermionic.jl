@@ -373,13 +373,13 @@ follows:
 where ``\\hat{\\gamma}_{2p-1}`` and ``\\hat{\\gamma}_{2p}`` denote `enc.first[begin+p-1]` 
 and `enc.second[begin+p-1]`, respectively. Each Dirac operator is a two-term 
 canonical-form [`PauliSum`](@ref). In the first method, `T` must be able to exactly 
-represent `1//2` (e.g., a concrete `AbstractFloat` or `Rational` subtype); the second 
-method falls back to the first method with `T=Rational{Int}`. The result in both methods 
+represent `1//2`. This holds for the floating-point and rational types in 
+[`SignedReal`](@ref). The second method uses `T=Rational{Int}`. The result in both methods 
 does not reference any data in `enc`.
 """
 function toDiracEnc(::Type{T}, enc::PairwiseStrEnc)::PairwiseSumEnc where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T) #> First ensure that `T` is a valid core data type
-    oneHalf = one(T) / 2
+    oneHalf = one(T) / T(2)
     if !(oneHalf isa T) || oneHalf + oneHalf != one(T)
         throw(ArgumentError("`T` must be able to exactly represent one half (`1//2`)."))
     end

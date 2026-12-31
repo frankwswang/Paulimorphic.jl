@@ -232,27 +232,19 @@ end
 end
 
 @testset "Matrix entry precision" begin
-    setprecision(BigFloat, 8) do
-        h = PauliSum([pauli"X"], [big(258)//257])
-        @test toMatrix(BigFloat, h)[2, 1] == 1
-        x = BigFloat(1025; precision=64)
-        h = PauliSum([pauli"I", pauli"X"], [x, x])
-        m = toMatrix(h)
-        @test m[1, 1] == m[2, 1] == 1025
-        @test precision(real(m[1, 1])) == 64
-        c = complex(x, BigFloat(513; precision=32))
+    for T in (Float16, Float32, Float64, Rational{Int16})
+        c = complex(T(1025), T(513))
         y = PauliSum([pauli"Y"], [c])
         mY = toMatrix(y)
         @test mY[2, 1] == complex(-513, 1025) && mY[1, 2] == complex(513, -1025)
-        @test precision.(reim(mY[2, 1])) == (32, 64)
-        @test toMatrix!(zeros(Complex{BigFloat}, 2, 2), y) == mY
+        @test toMatrix!(zeros(Complex{T}, 2, 2), y) == mY
         m = toMatrix(PauliSum([pauli"Z"], [c]))
         @test m[1, 1] == c && m[2, 2] == complex(-1025, -513)
-        @test precision.(reim(m[2, 2])) == (64, 32)
-        @test precision(BigFloat) == 8
-        h = PauliSum([pauli"I", pauli"Z"], [x, BigFloat(-1024)])
-        @test iszero(toMatrix(h)[1, 1])
     end
+    #> Narrowing the contributions before summation would make the first entry zero
+    h = PauliSum([pauli"I", pauli"Z"], [2049.0, -2048.0])
+    @test toMatrix(Float16, h)[1, 1] == 1
+    @test toMatrix!(zeros(Float16, 2, 2), h)[1, 1] == 1
 end
 
 @testset "toMatrix" begin
@@ -390,13 +382,15 @@ end
     @test toMatrix(Float32, hInt) == toMatrix(hInt) == toMatrix(Rational{Int}, hInt)
     #>> Without `T`, the core type of the result is the one of the input `PauliSum`
     @test toMatrix(PauliSum(Float32, hInt)) isa SparseMatrixCSC{ComplexF32, Int}
-    @test_throws ArgumentError toMatrix(Signed, hInt) #> Not a concrete core type
-    @test_throws ArgumentError toMatrix(Signed, symX)
-    @test_throws ArgumentError toMatrix(Signed, symX, 2)
-    @test_throws ArgumentError toMatrix(Signed, pauli"X")
-    @test_throws ArgumentError toMatrix(Rational{<:Signed}, hInt)
-    @test_throws ArgumentError toMatrix(Rational{<:Signed}, pauli"X")
-    @test_throws MethodError toMatrix(Bool, hInt)
+    @test_throws ArgumentError toMatrix(SignedReal, hInt)
+    @test_throws ArgumentError toMatrix(SignedReal, symX)
+    @test_throws ArgumentError toMatrix(SignedReal, symX, 2)
+    @test_throws ArgumentError toMatrix(SignedReal, pauli"X")
+    for T in (Signed, Rational{<:Signed}, Bool, BigInt, BigFloat, Rational{BigInt})
+        @test_throws MethodError toMatrix(T, hInt)
+        @test_throws MethodError toMatrix(T, symX)
+        @test_throws MethodError toMatrix(T, pauli"X")
+    end
     @test_throws InexactError toMatrix(Int, PauliSum([pauli"X"], [0.5]))
     #>> Narrowing to `Float32` rounds the entries to exact zero, which are then not stored
     hTiny = PauliSum([pauli"X"], [1e-50])
@@ -594,10 +588,17 @@ end
     @test dstLow == fill(7.0, 2, 2)
 
     #> The core data type of `dst` is checked by every method
-    dstAbstract = Matrix{Signed}(undef, 2, 2)
+    dstAbstract = Matrix{Union{Int8, Int16}}(undef, 2, 2)
     @test_throws ArgumentError toMatrix!(dstAbstract, PauliSum([pauli"Z"], [1]))
     @test_throws ArgumentError toMatrix!(dstAbstract, pauli"Z")
     @test_throws ArgumentError toMatrix!(dstAbstract, symZ)
+    for T in (BigFloat, Rational{BigInt}, Complex{BigInt})
+        dst = ones(T, 2, 2)
+        @test_throws MethodError toMatrix!(dst, PauliSum([pauli"Z"], [1]))
+        @test_throws MethodError toMatrix!(dst, pauli"Z")
+        @test_throws MethodError toMatrix!(dst, symZ)
+        @test all(isone, dst)
+    end
 
     #> A view addresses a block of a larger matrix; the rest of the matrix is untouched
     big = zeros(ComplexF64, 6, 6)

@@ -193,15 +193,20 @@ end
 
     #> Fail-fast ordering: invalid `T` is reported first even when `enc` is also invalid
     @test_throws "one half" toDiracEnc(Int, PauliStr[] => PauliStr[])
-    @test_throws "core data type" toDiracEnc(AbstractFloat, PauliStr[] => PauliStr[])
-    @test_throws ArgumentError toDiracEnc(Rational{<:Signed}, enc)
+    @test_throws "core data type" toDiracEnc(SignedReal, PauliStr[] => PauliStr[])
+    for T in (AbstractFloat, Rational{<:Signed}, BigFloat, Rational{BigInt})
+        @test_throws MethodError toDiracEnc(T, enc)
+    end
 
     #> Invalid encoding is rejected up front
     @test_throws ArgumentError toDiracEnc(PauliStr[] => PauliStr[])
 
-    #> Pin current abstract-`T` behavior: respect abstract `T`
-    resAbs = toDiracEnc(Rational{Int}, genJordanWignerEnc(1))
-    @test resAbs.first isa Vector{PauliSum{ Rational{Int} }}
+    #> Form one half in the requested type, including narrow rationals
+    for T in (Rational{Int8}, Rational{Int16}, Rational{Int32}, Float16, Float32, Float64)
+        a, c = toDiracEnc(T, enc)
+        @test a isa Vector{PauliSum{T}} && c isa Vector{PauliSum{T}}
+        @test a == ann && c == cre
+    end
 end
 
 @testset "checkDiracEnc" begin

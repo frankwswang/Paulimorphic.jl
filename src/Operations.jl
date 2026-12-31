@@ -2,7 +2,7 @@ export scale!, checkCommute, checkAntiCom, checkAdjoint, evalCommute, evalAntiCo
 
 public add, combine, sub, mul, toAdjoint
 
-const PStrCoeffPair{T<:SignedReal} = Union{Pair{PauliStr, T}, PauliTerm{T}}
+const PStrCoeffPair = Pair{PauliStr, <:SRealOrComplex}
 
 
 #> Core data-type promotion of binary operations on `PauliStrOrSum` and `PStrCoeffPair`.
@@ -202,7 +202,8 @@ where `f` is a callable object that transforms the coefficient associated with e
 
     f(strCoeffPair::Pair{PauliStr, <:Complex{<:SignedReal}}) -> T1
 
-where `T1` must be convertible to `Complex{T}` through `Base.convert`. For every `term` in 
+where `T1` must be a fixed-width real or complex type convertible to `Complex{T}`, as in 
+the coefficient map constructor of [`PauliSum`](@ref). For every `term` in 
 `terms`, if `term isa PauliStr`, `term` is associated with `one(Complex{T})` to form a 
 `strCoeffPair`; else (i.e., `term isa PauliSum`) `term.str[i]::PauliStr` is associated with 
 `term.coeff[i]` to form a `strCoeffPair` at each possible value of `i`. Specifically, when 
@@ -217,8 +218,7 @@ the stored string is absorbed after applying `f`.
 Furthermore, this method uses `Complex{T}` for both conversion of each `f(strCoeffPair)` 
 and subsequent merging. For instance, two equal strings with coefficients `0.5` can merge 
 to give an integer in `combine(Int, terms)`, whereas `combine(last, Int, terms)` throws an 
-`InexactError`. A rational coefficient component converted to `BigFloat` is rounded once 
-from its exact value.
+`InexactError`.
 
 # Examples
 ```jldoctest
@@ -633,12 +633,7 @@ either `h1` or `h2`.
     following the overflow checking policy of `PauliSum`. Only the resulting coefficients 
     are converted to `Complex{T}`.
 
-    If either sum is empty, the product is empty and no input exponents are checked. 
-    Otherwise, in `BigFloat` arithmetic, integer and built-in floating-point components 
-    enter multiplication exactly. Rational components are rounded to the working 
-    precision first. A finite nonzero `Float16`, `Float32`, `Float64` or `BigFloat` input 
-    component outside the active MPFR exponent range raises a `DomainError`. Keep the 
-    exponent range fixed throughout the call.
+    If either sum is empty, the product is empty.
 """
 function mul(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
@@ -651,15 +646,14 @@ function mul(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
 
     nProduct = adaptMul(m, n) #> Ensure `nProduct` is representable
     iszero(nProduct) && (return PauliSum(T))
-    checkOperandRange(tempC, cL, cR)
     cs = Memory{tempC}(undef, nProduct)
     ss = Memory{PauliStr}(undef, nProduct)
     k = 0
     @inbounds for j in 1:n
-        b = prepareOperand(tempC, cR[begin+j-1], false)
+        b = accurateConvert(tempC, cR[begin+j-1])
         for i in 1:m
             k += 1
-            a = prepareOperand(tempC, cL[begin+i-1], false)
+            a = accurateConvert(tempC, cL[begin+i-1])
             cs[begin+k-1] = adaptMul(a, b)
             ss[begin+k-1] = mul(sL[begin+i-1], sR[begin+j-1])
         end
@@ -704,12 +698,7 @@ coefficient after merging raises an `InexactError`. For in-place scaling, see
     multiplication, phase absorption and term merging use the precision of 
     `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`, following the 
     overflow checking policy of `PauliSum`. Only the resulting coefficients are converted 
-    to `Complex{T}`. 
-    In `BigFloat` arithmetic, integer and built-in floating-point components enter 
-    multiplication exactly. Rational components are rounded to the working precision 
-    first. A finite nonzero `Float16`, `Float32`, `Float64` or `BigFloat` input component 
-    outside the active MPFR exponent range raises a `DomainError`. Keep the exponent 
-    range fixed throughout the call.
+    to `Complex{T}`.
 """
 function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool=true
              ) where {T<:SignedReal}
@@ -723,14 +712,13 @@ function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool
         if proveCanonical(h)
             return PauliSum(product, T, h, simplification)
         end
-        merged = PauliSum(BigInt, map(PauliStr, h.str), h.coeff, false)
-        return PauliSum(product, T, merged, simplification)
+        merged = collectExactTerms(BigInt, h)
+        return PauliSum(T, merged.str, map(product, merged.coeff), simplification)
     end
     tempC = extendType(T, complex( promoteCoreType(h, coeff) ))
-    checkOperandRange(tempC, coeff, h.coeff)
     #> A real multiplier scales both components independently, even for infinities
-    tempCoeff = prepareOperand(coeff isa Real ? real(tempC) : tempC, coeff, false)
-    scale(x) = adaptMul(prepareOperand(tempC, x, false), tempCoeff)
+    tempCoeff = accurateConvert(coeff isa Real ? real(tempC) : tempC, coeff)
+    scale(x) = adaptMul(accurateConvert(tempC, x), tempCoeff)
     #> A mapped constructor converts each value before merging. Defer narrowing 
     #> when phases or duplicate strings may still change the result.
     if tempC === Complex{T} || proveCanonical(h)
@@ -805,8 +793,7 @@ end
 """
     scale!(h::PauliSum{T}, p::PhaseFactor) where {T<:SignedReal} -> PauliSum{T}
 
-Multiply `h` in place by a phase `p` and return the mutated `h`. The phase is absorbed
-into the coefficients of `h`, preserving the stored precision of each `BigFloat` component.
+Absorb the phase `p` into the coefficients of `h` in place and return the mutated `h`. 
 For exact coefficient types, overflow is checked before any coefficient is changed.
 """
 function scale!(h::PauliSum{T}, p::PhaseFactor) where {T<:SignedReal}
@@ -837,10 +824,6 @@ multiplier (real or complex) is applied exactly. A fractional product raises an
 If `h` is in the canonical form, it stays in that form but may no longer be in the 
 simplified form. To remove zero-coefficient terms, rebuild the mutated `h` via 
 `PauliSum(h, true)`.
-
-For `BigFloat` arithmetic, the precision and exponent rules of [`$(mul|>repr)`](@ref) 
-apply. A finite nonzero floating-point input outside the active MPFR exponent range 
-raises a `DomainError` before any coefficient is changed.
 """
 function scale!(h::PauliSum{T}, c::SRealOrComplex) where {T<:SignedReal}
     if T <: Signed && real(typeof(c)) <: IEEE754Float && isfinite(c)
@@ -867,19 +850,41 @@ function scale!(h::PauliSum{T}, c::SRealOrComplex) where {T<:SignedReal}
         end
         return mapCoeffs!(genDyadicMultiplier(T, m, k), h)
     end
-    C = promoteCoreType(h, c)
-    #> Validate every stored component before the first write.
-    checkOperandRange(C, c, h.coeff)
-    F = c isa Real ? C : Complex{C}
-    factor = C === BigFloat ? prepareOperand(F, c, false) : c
-    mapCoeffs!(h) do z
-        #> Supply a BigFloat partner so promotion cannot round the BigInt multiplier.
-        if T <: IEEE754Float && real(typeof(factor)) === BigInt
-            z = prepareOperand(Complex{BigFloat}, z, false)
-        end
-        adaptMul(z, factor)
-    end
+    mapCoeffs!(z -> adaptMul(z, c), h)
 end
+
+
+#> Widen before phase absorption and keep the wider components in private buffers. 
+#> Exact addition needs no coefficient tie-breaker. Preserve explicit zeros unless 
+#> simplification is requested. A duplicate invalidates a comparison that forbids merging.
+function collectExactTerms(::Type{W}, h::PauliSum; merge::Bool=true, 
+                           simplification::Bool=false) where 
+                          {W<:IntegerOrRational{<:Signed}}
+    n = countSites(h)
+    strs = map(s -> PauliStr(s, n, posRea), h.str)
+    scope = sortPermStrings(strs)
+    !merge && !allUniquePauliBits(strs, scope) && return nothing
+
+    ss, cs = PauliStr[], Complex{W}[]
+    for i in scope
+        s = strs[begin+i-1]
+        c = applyPhase(Complex{W}(h.coeff[begin+i-1]), h.str[begin+i-1].phase)
+        if !isempty(ss) && last(ss) == s
+            cs[end] = adaptAdd(last(cs), c)
+        else
+            push!(ss, s)
+            push!(cs, c)
+        end
+    end
+    if simplification
+        keep = findall(!iszero, cs)
+        return (str=ss[keep], coeff=cs[keep])
+    end
+    (str=ss, coeff=cs)
+end
+
+collectExactTerms(::Type{W}, s::PauliStr) where {W<:IntegerOrRational{<:Signed}} = 
+collectExactTerms(W, lazyCanonicalize(s))
 
 
 #> Check exact equality before taking the self-commutator shortcut. The caller has 
@@ -889,7 +894,8 @@ function checkSelfCommute(a::PauliStrOrSum, b::PauliStrOrSum)
     T = promoteCoreType(a, b)
     #> An optional equality check must not overflow while merging unselected terms
     if !(T <: AbstractFloat) && any(h -> h isa PauliSum && !proveCanonical(h), (a, b))
-        T = getExactSumType(T)
+        W = getExactSumType(T)
+        return collectExactTerms(W, a) == collectExactTerms(W, b)
     end
     isCan1, left = toExactCanonicalForm(T, a)
     isCan2, right = toExactCanonicalForm(T, b)
@@ -1024,9 +1030,7 @@ function selectProdSum(selector::F, ::Type{T}, op1::PauliStrOrSum, op2::PauliStr
     checkRejected = false
     if op1 isa PauliSum && op2 isa PauliSum
         P = extendType(T, complex( promoteCoreType(op1, op2) ))
-        checkOperandRange(P, op1.coeff, op2.coeff)
         S = real(P)
-        checkRejected = S <: AbstractFloat
         if S <: IEEE754Float
             #> If every real multiplication stays finite, neither component can 
             #> contain Inf - Inf. Overflow in the final addition alone is harmless 
@@ -1035,9 +1039,6 @@ function selectProdSum(selector::F, ::Type{T}, op1::PauliStrOrSum, op2::PauliStr
             safe(c) = abs(S(real(c))) <= bound && abs(S(imag(c))) <= bound
             checkRejected = !(all(safe, op1.coeff) && all(safe, op2.coeff))
         end
-    elseif T === BigFloat
-        op1 isa PauliSum && checkOperandRange(C, op1.coeff)
-        op2 isa PauliSum && checkOperandRange(C, op2.coeff)
     end
     if !checkRejected && (selector === Returns(false) || isExplicitZeroOp(op1) ||
                           isExplicitZeroOp(op2))
@@ -1051,14 +1052,14 @@ function selectProdSum(selector::F, ::Type{T}, op1::PauliStrOrSum, op2::PauliStr
             selected = selector(left, right)
             selected || checkRejected || continue
             #> A bare string contributes only its phase. Multiplication by a 
-            #> complex unit can round a stored BigFloat or multiply Inf by zero.
+            #> complex unit can spuriously multiply an infinity by zero.
             c = if op1 isa PauliStr
                 right.second
             elseif op2 isa PauliStr
                 left.second
             else
-                a = prepareOperand(P, left.second, false)
-                b = prepareOperand(P, right.second, false)
+                a = accurateConvert(P, left.second)
+                b = accurateConvert(P, right.second)
                 adaptMul(a, b)
             end
             if !selected
@@ -1122,14 +1123,12 @@ function checkTermNorm(select::F, left::PStrCoeffPair,
     s = right isa PauliStr ? right : right.first
     selected = select(left.first, s)
     if isnothing(b)
-        checkOperandRange(typeof(a), a)
         selected || return true
         product = a
     else
         P = promote_type(typeof(a), typeof(b))
-        checkOperandRange(P, a, b)
         selected || real(P) <: AbstractFloat || return true
-        product = adaptMul(prepareOperand(P, a, false), prepareOperand(P, b, false))
+        product = adaptMul(accurateConvert(P, a), accurateConvert(P, b))
         !selected && !isnan(product) && return true
     end
     if !isfinite(product)
@@ -1435,16 +1434,9 @@ function formatAdjointOperand(::Type{T}, op::PauliStrOrSum) where {T<:SignedReal
         return true => h
     end
 
-    #> Reject duplicates after padding, before any addition. Widen an exact component 
-    #> if necessary so that absorbing a phase can negate its most negative value.
-    strs = sanitize(op.str)
-    if !allEqualSiteCounts(strs)
-        n = countSites(op)
-        strs = map(s -> PauliStr(s, n), strs)
-    end
-    allUniquePauliBits(strs) || (return false => op)
-    W = S <: Union{BitSInteger, Rational{<:BitSInteger}} ? widen(S) : S
-    true => PauliSum(W, strs, op.coeff)
+    #> Absorbing a phase may require negating the most negative signed integer.
+    terms = collectExactTerms(widen(S), op; merge=false, simplification=true)
+    isnothing(terms) ? (false => op) : (true => terms)
 end
 
 

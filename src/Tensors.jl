@@ -359,13 +359,11 @@ numerical computations in mainly two respects:
   entries of two `mat1` are interleaved in `mat2`.
 
 # Evaluation of the entries
-Each entry accumulates the nonzero contributions to that entry. The component type is
-`promote_type(T, T1)` when `T` and `T1` are both exact or both floating-point, and `T1`
+Each entry accumulates the nonzero contributions to that entry. The component type is 
+`promote_type(T, T1)` when `T` and `T1` are both exact or both floating-point, and `T1` 
 otherwise. Floating-point accumulation uses 
-[Neumaier summation](https://doi.org/10.1002/zamm.19740540106). A lone contribution retains 
-its stored precision, subject to phase absorption and type conversion. Rational 
-contribution components are rounded once from their exact values when converted to 
-`BigFloat`. If the summed-over value of the entry is exactly zero, the entry value is not 
+[Neumaier summation](https://doi.org/10.1002/zamm.19740540106). Each entry is converted to 
+`Complex{T}` after accumulation. Entries that are zero after this conversion are not 
 stored. To ensure deterministic entry values regardless of different formats of `h` with 
 equivalent mathematical expressions, a check for the canonical form of `h` is performed at 
 the beginning of the function call. If `h` is already in the canonical form (verified via 
@@ -553,7 +551,7 @@ function toMatrix!(dst::Union{AbstractMatrix{Complex{T}}, AbstractMatrix{T}},
 
     checkPauliOpForm(h, requireCanonical)
     hLocal = requireCanonical ? h : lazyCanonicalize(h, false) #> Format `h` before mutation
-    fill!(dst, zero(Complex{T})) #> Reset `dst` with non-zero entries
+    fill!(dst, zero(Complex{T})) #> Clear `dst` before writing the nonzero entries
     traverseMatrixEntries(assign!, T, hLocal, nSiteInt; requireCanonical=false, reverseKron)
 
     dst

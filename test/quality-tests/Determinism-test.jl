@@ -15,34 +15,7 @@ using Paulimorphic: adaptAdd, adaptMul, finishNeumaierSum, neumaierSum
 #> accumulation order. The constants are tied to the implemented algorithms: a deliberate 
 #> change of an algorithm must regenerate them.
 
-#> Exercise the generic binary floating-point methods with known exact inputs.
-struct TestBinaryFloat <: AbstractFloat
-    value::Float64
-end
-
-Base.:(==)(x::TestBinaryFloat, y::TestBinaryFloat) = x.value == y.value
-Base.:-(x::TestBinaryFloat) = TestBinaryFloat(-x.value)
-Base.:+(x::TestBinaryFloat, y::TestBinaryFloat) = TestBinaryFloat(x.value + y.value)
-Base.isfinite(x::TestBinaryFloat) = isfinite(x.value)
-Base.exponent(x::TestBinaryFloat) = exponent(x.value)
-Base.precision(x::TestBinaryFloat) = precision(x.value)
-Base.ldexp(x::TestBinaryFloat, k::Integer) = TestBinaryFloat(ldexp(x.value, k))
-Base.BigInt(x::TestBinaryFloat) = BigInt(x.value)
-
 @testset "Determinism Test" begin
-
-@testset "Storage order of custom binary floating-point contributions" begin
-    T = TestBinaryFloat
-    h = PauliSum([pauli"I", pauli"X", pauli"Y", pauli"Z"], T(1))
-    fill!(h.str, pauli"X")
-    #> Only the first order permits adjacent cancellation. The last has a tiny residue.
-    d = 0x1p-70
-    for (y, expected) in (((1, -1, d, -d), true), ((1, d, -1, -d), true),
-                          ((1, d, -1, -d/2), false))
-        h.coeff .= complex.(T(0), T.(y))
-        @test isHermitian(h) == expected
-    end
-end
 
 @testset "isHermitian storage order" begin
     h = PauliSum(Float64, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
@@ -79,29 +52,20 @@ end
 end
 
 @testset "Phase and site grouping in isHermitian" begin
-    #> The first phase negates typemin(T) for fixed-width integers. At eight bits,
-    #> rounding the stored BigFloat before testing would change 257 to 256.
-    for T in (Int64, Int128, BigInt, BigFloat)
+    #> The first phase negates typemin(T) before cancellation in a wider type.
+    for T in (Int64, Int128)
         h = PauliSum(T, [pauli"I", pauli"X", pauli"Y"])
-        a = if T === BigFloat
-            BigFloat(-257; precision=64)
-        elseif T === BigInt
-            -(big(1) << 127)
-        else
-            typemin(T)
-        end
+        a = typemin(T)
         b = a + one(T)
         strs = [pauli"-iX", pauli"XI", PauliStr(pauli"iX", 65)]
-        setprecision(BigFloat, 8) do
-            for d in (-1, -2)
-                coeffs = [complex(a), complex(zero(T), b), complex(T(d))]
-                for i in 1:3, j in 1:3
-                    i == j && continue
-                    perm = [i, j, 6-i-j]
-                    h.str .= strs[perm]
-                    h.coeff .= coeffs[perm]
-                    @test isHermitian(h) == (d == -1)
-                end
+        for d in (-1, -2)
+            coeffs = [complex(a), complex(zero(T), b), complex(T(d))]
+            for i in 1:3, j in 1:3
+                i == j && continue
+                perm = [i, j, 6-i-j]
+                h.str .= strs[perm]
+                h.coeff .= coeffs[perm]
+                @test isHermitian(h) == (d == -1)
             end
         end
     end
@@ -147,13 +111,10 @@ end
         @test only(scale!(h, y).coeff) === complex(zero(T), T(2))
     end
 
-    #> Multiplication at eight bits rounds 3 * 257 to 772. Rounding the input
-    #> first would produce 768. Both paths must preserve the original operand.
-    setprecision(BigFloat, 8) do
-        h = PauliSum([pauli"X"], 257.0)
-        @test only((h * big(3)).coeff) == 772
-        @test only(scale!(h, big(3)).coeff) === complex(772.0)
-    end
+    #> Float16 rounds 6147 to 6148. Rounding 2049 before multiplying would give 6144.
+    h = PauliSum([pauli"X"], Float16(3))
+    @test only(Paulimorphic.mul(Float16, h, 2049.0).coeff) === ComplexF16(6148)
+    @test only(scale!(h, 2049.0).coeff) === ComplexF16(6148)
 end
 
 @testset "adaptAdd and adaptMul reproducibility" begin

@@ -63,7 +63,7 @@ function Base.getindex(mc::MemoryChain{T}, i::Int) where {T}
     @boundscheck checkbounds(mc, i)
     iSeg, iIdx = formatIndex(mc, i)
     rawElement = mc.seg[begin+iSeg-1][begin+iIdx-1]
-    convert(T, rawElement)
+    accurateConvert(T, rawElement)
 end
 
 Base.getindex(mc::EmptyMemChain, i::Int) = throw(BoundsError(mc, i))
@@ -72,11 +72,11 @@ function Base.setindex!(mc::MemoryChain, val, i::Integer)
     @boundscheck checkbounds(mc, i)
     iSeg, iIdx = formatIndex(mc, i)
     seg = mc.seg[begin+iSeg-1]
-    setindex!(seg, val, firstindex(seg)+iIdx-1)
+    setindex!(seg, accurateConvert(eltype(seg), val), firstindex(seg)+iIdx-1)
 end
 
 """
-    genMemory(::T, obj) -> Memory{T}
+    genMemory(::Type{T}, obj) where {T} -> Memory{T}
 
     genMemory(obj::AbstractArray{T}) -> Memory{T}
 
@@ -85,11 +85,12 @@ end
 Return a `Memory{T}` filled with the (potentially converted) entries from `obj`. If `obj` 
 is not an `AbstractArray`, a one-element `Memory{T}` encapsulating `obj` will be returned.
 """
-genMemory(::Type{T}, arr::AbstractArray) where {T} = Memory{T}(arr|>vec)
+genMemory(::Type{T}, arr::AbstractArray) where {T} = 
+dumpTo!(Memory{T}(undef, length(arr)), arr)
 
 function genMemory(::Type{T}, obj) where {T}
     mem = Memory{T}(undef, 1)
-    mem[] = obj
+    mem[] = accurateConvert(T, obj)
     mem
 end
 
@@ -103,22 +104,57 @@ const NeuAccumulator{K, T<:RealOrComplex} = Dict{K, NTuple{2, T}}
 
 function updateNeuAccumulator!(dict::NeuAccumulator{<:Any, T}, 
                                data::Pair) where {T<:RealOrComplex}
-    zeroVal = zero(T)
     key, value = data
     res = get(dict, key, nothing)
     keyAdded = isnothing(res)
-    naiveSum, sumResidue = keyAdded ? (zeroVal, zeroVal) : res
-    newSumPair = neumaierAdd(naiveSum, T(value), sumResidue)
+    valT = accurateConvert(T, value)
+    newSumPair = keyAdded ? (valT, zero(T)) : neumaierAdd(first(res), valT, last(res))
     dict[key] = newSumPair
     keyAdded
 end
 
 
 #> Can be used for array copying when `a .= b` fails for two arrays with mismatched axes
-function dumpTo!(dst::AbstractArray, src, iStart::Integer=firstindex(dst))
-    if src isa AbstractArray
-        copyto!(dst, iStart, src, firstindex(src), length(src))
-    else
-        fill!(dst, src)
-    end
+function dumpTo!(dst::AbstractArray{T}, src::AbstractArray{T}, 
+                 iStart::Integer=firstindex(dst)) where {T}
+    copyto!(dst, iStart, src, firstindex(src), length(src))
 end
+
+function dumpTo!(dst::AbstractArray{T}, src, _::Integer=firstindex(dst)) where {T}
+    fill!(dst, accurateConvert(T, src))
+    dst
+end
+
+function dumpTo!(dst::AbstractArray{T}, src::AbstractArray, 
+                 iStart::Integer=firstindex(dst)) where {T}
+    for i in 1:length(src)
+        dst[iStart+i-1] = accurateConvert(T, src[begin+i-1])
+    end
+    dst
+end
+
+
+function checkConcreteType(::Type{T}, typeName::Symbol=:T; 
+                           explicitError::Bool=false) where {T}
+    isConcrete = isconcretetype(T)
+    if explicitError && !isConcrete
+        throw(ArgumentError("`$typeName=$T` should be a concrete type."))
+    end
+    isConcrete
+end
+
+
+function checkUniqueIndices(indices::AbstractVector{Int})
+    indices isa AbstractRange && (return allunique(indices))
+    mask = zero(UInt128)
+    width = count_zeros(mask)
+    for i in indices
+        1 <= i <= width || (return allunique(indices))
+        bit = one(mask) << (i-1)
+        iszero(mask & bit) || (return false)
+        mask |= bit
+    end
+    true
+end
+
+checkUniqueIndices(indices::AbstractArray{<:Integer}) = allunique(indices)

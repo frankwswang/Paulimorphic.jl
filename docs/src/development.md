@@ -20,7 +20,7 @@ The following verb prefixes carry fixed meanings:
   [`checkNBodyInteTensor`](@ref)).
 
 * `count*`, `list*`, `get*`, `index*`, `find*`, and `contain*` query information about 
-  their input without altering it (e.g., [`countTerms`](@ref)).
+  their input without altering it (e.g., [`countStrings`](@ref)).
 
 * `gen*` and `build*` construct new objects (e.g., [`genLineGraph`](@ref), 
   [`buildMajoranaFrame`](@ref)).
@@ -123,8 +123,8 @@ A public object is also exported unless it is one of the following:
   i.e., the extension is a thin wrapper of at least one of its methods. For instance, 
   `Base.:*` forwards to [`Paulimorphic.mul`](@ref), thus `mul` is public but not exported.
 
-* A function that manipulates instances of [`PauliStr`](@ref) or [`PauliSum`](@ref) but  
-  does not necessarily preserve or restore their canonical forms.
+* A function that manipulates instances of [`PauliStr`](@ref) or [`PauliSum`](@ref) without 
+  necessarily preserving or restoring the canonical form of the sum.
 
 * A function that is designed as a lower-level building block for exported functions 
   (e.g., [`Paulimorphic.genNBodyOperator`](@ref)).

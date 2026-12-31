@@ -1,6 +1,7 @@
 using Test
 using Paulimorphic
 using Paulimorphic: evalMagnitude, combine, sortStrings!
+using Paulimorphic: adaptAdd, adaptMul, finishNeumaierSum, neumaierSum
 
 #> Bit-reproducibility checks of the determinism guarantees of Paulimorphic: for identical 
 #> labeled inputs, the functions below must return identical outputs on every platform 
@@ -14,7 +15,270 @@ using Paulimorphic: evalMagnitude, combine, sortStrings!
 #> accumulation order. The constants are tied to the implemented algorithms: a deliberate 
 #> change of an algorithm must regenerate them.
 
+#> Exercise the generic binary floating-point methods with known exact inputs.
+struct TestBinaryFloat <: AbstractFloat
+    value::Float64
+end
+
+Base.:(==)(x::TestBinaryFloat, y::TestBinaryFloat) = x.value == y.value
+Base.:-(x::TestBinaryFloat) = TestBinaryFloat(-x.value)
+Base.:+(x::TestBinaryFloat, y::TestBinaryFloat) = TestBinaryFloat(x.value + y.value)
+Base.isfinite(x::TestBinaryFloat) = isfinite(x.value)
+Base.exponent(x::TestBinaryFloat) = exponent(x.value)
+Base.precision(x::TestBinaryFloat) = precision(x.value)
+Base.ldexp(x::TestBinaryFloat, k::Integer) = TestBinaryFloat(ldexp(x.value, k))
+Base.BigInt(x::TestBinaryFloat) = BigInt(x.value)
+
 @testset "Determinism Test" begin
+
+@testset "Storage order of custom binary floating-point contributions" begin
+    T = TestBinaryFloat
+    h = PauliSum([pauli"I", pauli"X", pauli"Y", pauli"Z"], T(1))
+    fill!(h.str, pauli"X")
+    #> Only the first order permits adjacent cancellation. The last has a tiny residue.
+    d = 0x1p-70
+    for (y, expected) in (((1, -1, d, -d), true), ((1, d, -1, -d), true),
+                          ((1, d, -1, -d/2), false))
+        h.coeff .= complex.(T(0), T.(y))
+        @test isHermitian(h) == expected
+    end
+end
+
+@testset "isHermitian storage order" begin
+    h = PauliSum(Float64, [pauli"I", pauli"X", pauli"Y", pauli"Z"])
+    fill!(h.str, pauli"X")
+    for x in (0.0, eps(2.0^-54))
+        c = (1.0im, 2.0^-54 * im, -1.0im, complex(0, x - 2.0^-54))
+        for i in 1:4, j in 1:4, k in 1:4
+            (i == j || j == k || k == i) && continue
+            h.coeff .= (c[i], c[j], c[k], c[10-i-j-k])
+            @test isHermitian(h) == iszero(x)
+        end
+    end
+end
+
+@testset "Stable string ties and coefficient keys" begin
+    for n in (1, 65)
+        #> Keep the identities of equal strings observable across both sorting paths.
+        x1, x2, x3 = ntuple(_->PauliStr(n, symX), 3)
+        z = PauliStr(n, symZ)
+        strs = [x1, z, x2, x3]
+        coeffs = [1.0, 7.0, -1.0, 1.0]
+        sortStrings!(strs, coeffs, false)
+        @test all(map(===, strs, [z, x1, x2, x3]))
+        @test coeffs == [7.0, 1.0, -1.0, 1.0]
+
+        #> Equal magnitudes are resolved by value. Fully tied keys remain stable.
+        sortStrings!(strs, coeffs)
+        @test all(map(===, strs, [z, x2, x1, x3]))
+        @test coeffs == [7.0, -1.0, 1.0, 1.0]
+        coeffs .= (1.0, 0.0, -0.0, 0.0)
+        sortStrings!(strs, coeffs)
+        @test isequal(coeffs, [1.0, -0.0, 0.0, 0.0])
+    end
+end
+
+@testset "Phase and site grouping in isHermitian" begin
+    #> The first phase negates typemin(T) for fixed-width integers. At eight bits,
+    #> rounding the stored BigFloat before testing would change 257 to 256.
+    for T in (Int64, Int128, BigInt, BigFloat)
+        h = PauliSum(T, [pauli"I", pauli"X", pauli"Y"])
+        a = if T === BigFloat
+            BigFloat(-257; precision=64)
+        elseif T === BigInt
+            -(big(1) << 127)
+        else
+            typemin(T)
+        end
+        b = a + one(T)
+        strs = [pauli"-iX", pauli"XI", PauliStr(pauli"iX", 65)]
+        setprecision(BigFloat, 8) do
+            for d in (-1, -2)
+                coeffs = [complex(a), complex(zero(T), b), complex(T(d))]
+                for i in 1:3, j in 1:3
+                    i == j && continue
+                    perm = [i, j, 6-i-j]
+                    h.str .= strs[perm]
+                    h.coeff .= coeffs[perm]
+                    @test isHermitian(h) == (d == -1)
+                end
+            end
+        end
+    end
+end
+
+@testset "Product merging and scaling" begin
+    #> I, Z, X, Y. Each output string collects four products, including phases.
+    strs = [pauli"I", pauli"Z", pauli"X", pauli"Y"]
+    a = PauliSum(strs, [1.0, 2.0, 3.0, 4.0])
+    b = PauliSum(strs, [5.0, 6.0, 7.0, 8.0])
+    for orderA in (1:4, 4:-1:1), orderB in (1:4, 4:-1:1)
+        a.str .= strs[orderA]
+        a.coeff .= orderA
+        b.str .= strs[orderB]
+        b.coeff .= orderB .+ 4
+        h = a * b
+        @test h.str == strs
+        @test Tuple(h.coeff) === (70.0 + 0.0im, 16.0 - 4.0im, 22.0 + 8.0im, 28.0 - 4.0im)
+    end
+
+    #> The same contributions as the wide-range constructor test reach the
+    #> constructor through differently ordered scalar and operator products.
+    h = PauliSum(Float64, [pauli"II", pauli"ZI", pauli"XI", pauli"YI", pauli"IZ"])
+    fill!(h.str, pauli"X")
+    wide = [2.0^54, -2.0^54, 1.0, 2.0^-53, 2.0^-60]
+    unit = PauliSum([pauli"X"], 1.0)
+    for order in (1:5, 5:-1:1, [1, 3, 5, 4, 2])
+        h.coeff .= wide[order]
+        for result in (h * 1.0, combine([h]), combine(last, Float64, [h]))
+            @test only(result.str) == pauli"X"
+            @test only(result.coeff) === complex(1.0)
+        end
+        result = h * unit
+        @test only(result.str) == pauli"I"
+        @test only(result.coeff) === complex(1.0)
+    end
+
+    #> Each real product rounds before subtraction. Contraction can give -2^(-2k).
+    for (T, k) in ((Float16, 6), (Float32, 13), (Float64, 27))
+        x, y = complex(T(1 + 2.0^-k), one(T)), complex(T(1 - 2.0^-k), one(T))
+        h = PauliSum([pauli"X"], x)
+        @test only((h * y).coeff) === complex(zero(T), T(2))
+        @test only(scale!(h, y).coeff) === complex(zero(T), T(2))
+    end
+
+    #> Multiplication at eight bits rounds 3 * 257 to 772. Rounding the input
+    #> first would produce 768. Both paths must preserve the original operand.
+    setprecision(BigFloat, 8) do
+        h = PauliSum([pauli"X"], 257.0)
+        @test only((h * big(3)).coeff) == 772
+        @test only(scale!(h, big(3)).coeff) === complex(772.0)
+    end
+end
+
+@testset "adaptAdd and adaptMul reproducibility" begin
+    #> Built-in IEEE scalars and their complex pairs are isbits values. `===`
+    #> checks the type and exact encoding, including each component's NaN bits.
+    #> A raw arithmetic NaN can have any sign and payload. Demand specific raw
+    #> bits only for paths that copy the input, such as multiplication by true.
+    function modes(f, a, b, expected, copied=nothing)
+        raw = f(a, b, false)
+        raw_ok = if copied === nothing
+            typeof(raw) === typeof(expected) && isequal(raw, expected)
+        else
+            raw === copied
+        end
+        raw_ok && f(a, b) === expected && f(a, b, true) === expected
+    end
+
+    #> Reference encodings are independent of the implementation under test
+    formats = ((Float16, 0x7e00), (Float32, 0x7fc00000),
+               (Float64, 0x7ff8000000000000))
+
+    @testset "IEEE $T" for (T, bits) in formats
+        z, u, inf = zero(T), one(T), T(Inf)
+        U = typeof(bits)
+        q = reinterpret(T, bits)
+        neg = reinterpret(T, bits | (one(U) << (8sizeof(U) - 1)) | U(0x2a))
+        sn = reinterpret(T, reinterpret(U, inf) | one(U))
+        w = complex(u, neg)
+
+        #> Opting out must actually skip normalization
+        @test modes(adaptAdd, neg, false, q, neg) &&
+              modes(adaptAdd, false, neg, q, neg)
+        @test modes(adaptMul, neg, true, q, neg) &&
+              modes(adaptMul, true, neg, q, neg)
+        @test modes(adaptAdd, u, w, complex(u+u, q), complex(u+u, neg)) &&
+              modes(adaptAdd, w, u, complex(u+u, q), complex(u+u, neg))
+        @test modes(adaptMul, w, true, complex(u, q), w) &&
+              modes(adaptMul, true, w, complex(u, q), w)
+        @test all(x -> modes(adaptAdd, x, u, q) && modes(adaptMul, u, x, q),
+                (neg, -neg, sn, -sn))
+
+        #> Test NaNs generated by scalar arithmetic and by each stage of a
+        #> complex product: in every case the unaffected component must survive
+        @test modes(adaptAdd, inf, -inf, q) && modes(adaptMul, z, inf, q)
+        @test modes(adaptAdd, complex(-z, inf), complex(-z, -inf), complex(-z, q)
+                    ) &&
+              modes(adaptAdd, complex(inf, u), complex(-inf, u), complex(q, u+u))
+        @test modes(adaptMul, complex(inf, z), complex(z, u), complex(q, inf))
+        @test modes(adaptMul, complex(inf, inf), complex(u, u), complex(q, inf)) &&
+              modes(adaptMul, complex(inf, inf), complex(u, -u), complex(inf, q))
+        @test modes(adaptMul, u, complex(z, -inf), complex(z, -inf)) &&
+              modes(adaptMul, complex(u, z), complex(z, -inf), complex(q, -inf))
+
+        #> The inner call must normalize before false copies the sign: a negative
+        #> NaN supplied as an operand still produces negative zero directly
+        @test adaptMul(adaptMul(z, inf), false) === z &&
+              adaptMul(false, adaptAdd(inf, -inf, true)) === z &&
+              adaptMul(adaptMul(neg, true, false), false) === -z
+        @test adaptMul(adaptAdd(w, u), false) === complex(z, z) &&
+              adaptMul(false, adaptAdd(w, u, false)) === complex(z, -z)
+        @test modes(adaptMul, neg, false, -z) &&
+              modes(adaptMul, false, -inf, -z) &&
+              modes(adaptMul, inf, Int8(0), q)
+
+        #> Gradual underflow, ties to even, and signed zero
+        s, half = nextfloat(z), T(0.5)
+        @test modes(adaptAdd, s, s, nextfloat(s)) &&
+              modes(adaptAdd, floatmin(T), -prevfloat(floatmin(T)), s)
+        @test modes(adaptMul, -s, half, -z) &&
+              modes(adaptMul, s, T(1.5), nextfloat(s)) &&
+              modes(adaptMul, s, u, s)
+
+        #> (1+d)(1-d) = 1-d^2 rounds to 1 before cancellation
+        d = ldexp(u, -(precision(T) ÷ 2 + 2))
+        a, b = u+d, u-d
+        @test modes(adaptMul, complex(a, u), complex(b, u), complex(z, u+u)) &&
+              modes(adaptMul, complex(u, a), complex(u, b), complex(z, u+u))
+        @test modes(adaptMul, complex(a, -u), complex(u, b), complex(u+u, z)) &&
+              modes(adaptMul, complex(-u, a), complex(b, u), complex(-u-u, z))
+    end
+
+    @testset "Promotion and encodings" begin
+        #> A promoted NaN need not retain its original payload in raw mode
+        @test modes(adaptAdd, 1.0, complex(2.0f0, -NaN32), complex(3.0, NaN)) &&
+              modes(adaptAdd, complex(2.0f0, -NaN32), 1.0, complex(3.0, NaN))
+        @test modes(adaptMul, 0.0f0, complex(Inf, -1.0), complex(NaN, -0.0)) &&
+              modes(adaptMul, complex(Inf, -1.0), 0.0f0, complex(NaN, -0.0))
+        @test modes(adaptAdd, 1.0, complex(2.0f0, -0.0f0), complex(3.0, -0.0))
+
+        #> All 65,536 encodings in one assertion
+        @test all(0x0000:0xffff) do bits
+            x = reinterpret(Float16, bits)
+            expected = (bits & 0x7fff) > 0x7c00 ? 0x7e00 : bits
+            reinterpret(UInt16, adaptMul(x, true)) == expected &&
+            reinterpret(UInt16, adaptMul(x, true, false)) == bits &&
+            reinterpret(UInt16, imag( adaptAdd(false, complex(Float16(0), x))
+                                     )) == expected &&
+            reinterpret(UInt16, imag(adaptAdd(false, complex(Float16(0), x), false)
+                                     )) == bits
+        end
+    end
+end
+
+@testset "NaN components of completed Neumaier sums" begin
+    for (T, bits) in ((Float16, 0x7e00), (Float32, 0x7fc00000),
+                      (Float64, 0x7ff8000000000000))
+        q = reinterpret(T, bits)
+        n = -reinterpret(T, bits | one(bits))
+        z = zero(T)
+        @test finishNeumaierSum(n, z) === q
+        @test finishNeumaierSum(complex(-z, n), complex(z, n)) === complex(-z, q)
+        @test neumaierSum([T(Inf), -T(Inf)]) === q
+
+        #> An identity phase still returns a new sum with canonical NaN components.
+        raw = PauliSum([pauli"X"], one(T))
+        raw.coeff[begin] = complex(n, -z)
+        @test only((raw * PhaseFactor(0)).coeff) === complex(q, -z)
+        for vals in ([q, n], [n, q], [n])
+            h = PauliSum(fill(pauli"X", length(vals)), vals)
+            c = only(h.coeff)
+            @test c === complex(q, z)
+            @test adaptMul(c, false) === complex(z, z)
+        end
+    end
+end
 
 #> Both branches of `Base.Math._hypot` (Julia 1.12, no-rescaling regime), which 
 #> `abs(::ComplexF64)` dispatches to by `Core.Intrinsics.have_fma`. Since `fma` is exact on 
@@ -136,14 +400,44 @@ end
     @test sumCoeffs(hw) === 1.0 + 2.0^-52 + 0.0im
 end
 
+@testset "Cancellation of rounded Pauli term products" begin
+    #> Each output string receives the same six contributions up to a phase. 
+    #> Their exact sum before doubling is 2^(-60), even with two large 
+    #> contributions tied in magnitude and opposite in sign.
+    xs = [pauli"XIII", pauli"XZII", pauli"XIZI", pauli"XZZI",
+          pauli"XIIZ", pauli"XZIZ", pauli"XIZZ", pauli"XZZZ"]
+    zs = [pauli"ZIII", pauli"ZZII", pauli"ZIZI", pauli"ZZZI",
+          pauli"ZIIZ", pauli"ZZIZ", pauli"ZIZZ", pauli"ZZZZ"]
+    v = [2.0^-60, -2.0^52 - 2, -2.0^53, -3 * 2.0^52, 3 * 2.0^52, 3 * 2.0^52 + 2]
+    a, b, c = PauliSum(xs[1:6], v), PauliSum(zs, 1.0), PauliSum(xs, 1.0)
+    for _ in 1:2
+        @test !checkCommute(a, b) && !checkCommute(b, a)
+        @test !checkAntiCom(a, c) && !checkAntiCom(c, a)
+        for (check, op) in ((checkCommute, b), (checkAntiCom, c))
+            for t in (2.0^-59, 2.0^-58)
+                @test check(a, op; normTolerance=t) == check(op, a; normTolerance=t) ==
+                      (t == 2.0^-58)
+            end
+        end
+        for (h, expected) in ((evalCommute(a, b), complex(0.0, -2.0^-59)),
+                              (evalCommute(b, a), complex(0.0, 2.0^-59)),
+                              (evalAntiCom(a, c), complex(2.0^-59, 0.0)),
+                              (evalAntiCom(c, a), complex(2.0^-59, 0.0)))
+            @test countStrings(h) == 8 && all(isequal(expected), h.coeff)
+        end
+        reverse!(a.str)
+        reverse!(a.coeff)
+    end
+end
+
 @testset "n-ary `+` and `combine`: one merge, invariant under permutation" begin
     s = pauli"X"
     h1, h2, h3 = PauliSum([s], [1.0]), PauliSum([s], [1e-17]), PauliSum([s], [-1.0])
 
     #> Explicitly associated binary chains round after every step (deterministic, but the 
     #> association decides the result)
-    @test countTerms((h1 + h2) + h3) == 0
-    @test countTerms((h1 + h3) + h2) == 1
+    @test countStrings((h1 + h2) + h3) == 0
+    @test countStrings((h1 + h3) + h2) == 1
 
     #> A chain of three or more terms is merged once, in the canonical order
     golden = PauliSum([s], [1e-17])
@@ -152,6 +446,19 @@ end
     @test combine([h1, h2, h3]) == combine([h3, h1, h2]) == golden
     @test combine(Float64, [h2, h3, h1]) == golden
     @test s + h2 + h3 == h3 + s + h2 == golden #> Mixed `PauliStr`/`PauliSum` chains
+end
+
+@testset "Left association of PairedOrder products" begin
+    #> Use scalar identities to isolate grouping from the fermionic relations.
+    #> (0.1 * 0.2) * 0.3 rounds one ULP above 0.1 * (0.2 * 0.3).
+    unit = PauliSum([pauli"I"], 1.0)
+    factors = [PauliSum([pauli"I"], x) for x in (0.1, 0.2, 0.3)]
+    sector = fill(unit, 3) => factors
+    ids = ((1, 1), (2, 2), (3, 3))
+    h = Paulimorphic.genNBodyOperator(PairedOrder(), (sector, sector), 
+                                      (false, true, false), ids, false)
+    @test only(h.str) == pauli"I"
+    @test only(h.coeff) === complex(0x1.89374bc6a7efbp-8)
 end
 
 @testset "encodeElecHam: one compensated accumulation across all fragments" begin
@@ -195,20 +502,29 @@ end
     end
 end
 
-@testset "magnitude thresholds are evaluated by evalMagnitude" begin
+@testset "Rounded magnitude for curtail and exact comparison for edges" begin
     #> `cxMagnitude` is exactly on the threshold under `evalMagnitude`, whereas `abs(cx)` 
     #> on FMA hardware exceeds it
     h = PauliSum([pauli"X"], [cx])
-    @test countTerms(curtail(h, cxMagnitude)) == 0
-    @test countTerms(curtail(h, cxMagnitude; inclusive=true)) == 1
-    @test countTerms(curtail(h, prevfloat(cxMagnitude))) == 1
+    @test countStrings(curtail(h, cxMagnitude)) == 0
+    @test countStrings(curtail(h, cxMagnitude; inclusive=true)) == 1
+    @test countStrings(curtail(h, prevfloat(cxMagnitude))) == 1
 
-    #> The frustration edge weight `1.0 * evalMagnitude(cx)` lands on the threshold as well
+    #> The exact squared magnitude lies strictly between the two squared bounds.
+    #> Establish this independently of both the hardware and the norm comparison.
+    Q = Rational{BigInt}
+    lo, hi = cxMagnitude, nextfloat(cxMagnitude)
+    @test Q(lo)^2 < Q(real(cx))^2 + Q(imag(cx))^2 < Q(hi)^2
+
     h2 = PauliSum([pauli"X", pauli"Z"], [cx, 1.0])
-    vertices, edges = getFrustrationInfo(h2, cxMagnitude)
-    @test vertices == [pauli"Z", pauli"X"] && isempty(edges)
-    vertices, edges = getFrustrationInfo(h2, cxMagnitude; inclusive=true)
-    @test vertices == [pauli"Z", pauli"X"] && edges == [(1, 2)]
+    a, b = indexTerm(h2, 1, false), indexTerm(h2, 2, false)
+    for inclusive in (false, true)
+        vertices, edges = getFrustrationInfo(h2, lo; inclusive)
+        @test vertices == [pauli"Z", pauli"X"] && edges == [(1, 2)]
+        @test isempty(last(getFrustrationInfo(h2, hi; inclusive)))
+    end
+    @test !checkCommute(a, b; normTolerance=lo)
+    @test checkCommute(a, b; normTolerance=hi)
 end
 
 @testset "genRootGraph: fixed labeled outputs" begin

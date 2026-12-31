@@ -77,15 +77,18 @@ result does not reference any data in either `h1` or `h2`.
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, the precision level at which the coefficients of equal strings are 
-    merged is determined by 
-    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`.
+    `PauliSum`, phase absorption and term merging use the precision of 
+    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`. The resulting 
+    coefficients are then converted to `Complex{T}`.
 """
 function add(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
-    PauliSum(T, MemoryChain(h1.str, h2.str), MemoryChain(h1.coeff, h2.coeff), 
-             simplification)
+    #> Convert each input directly to the accumulation type. A narrower intermediate 
+    #> promotion can discard a difference that is representable at this precision.
+    C = extendType(T, complex( promoteCoreType(h1, h2) ))
+    coeffs = MemoryChain{C}(h1.coeff, h2.coeff)
+    PauliSum(T, MemoryChain(h1.str, h2.str), coeffs, simplification)
 end
 
 add(h1::PauliSum, h2::PauliSum, simplification::Bool=true) = 
@@ -109,15 +112,16 @@ applied to the result. The result does not reference any data in either `h` or `
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, the precision level at which the coefficients of equal strings are 
-    merged is determined by 
-    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`.
+    `PauliSum`, phase absorption and term merging use the precision of 
+    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`. The resulting 
+    coefficients are then converted to `Complex{T}`.
 """
 function add(::Type{T}, h::PauliSum, term::PStrCoeffPair, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     strs = MemoryChain(h.str, genMemory(term.first))
-    coeffs = MemoryChain(h.coeff, genMemory(term.second))
+    C = extendType(T, complex( promoteCoreType(h, term) ))
+    coeffs = MemoryChain{C}(h.coeff, genMemory(term.second))
     PauliSum(T, strs, coeffs, simplification)
 end
 
@@ -175,20 +179,22 @@ falls back to calling the second method with all the terms encapsulated into the
 
 !!! info
     In the first method, `T` specifies the core type of the returned `PauliSum`. The 
-    precision level at which the coefficients of equal strings are merged is determined by 
-    `$(extendType|>repr)(T, complex(C))`, where `C` is obtained from a runtime promotion 
-    from the core data types of the elements in `terms`, if `eltype(terms)` does not 
-    already admit a single concrete type `PauliSum{C}` (e.g., when `terms` is a 
-    `Vector{Union{PauliStr, PauliSum{Float64}}}`). In particular, no `PauliStr` takes part 
-    in the runtime promotion, unless `terms` only contains `PauliStr`, in which case, `C` 
-    is set to `T`. The second method falls back to calling the first one with `T` set to 
-    `C`, or to `$(getCoreDataType(PauliStr))` when the runtime promotion only finds 
-    `PauliStr` in `terms`.
+    coefficients are converted directly to `$(extendType|>repr)(T, Complex{C})` for 
+    phase absorption and term merging, as in [`$(add|>repr)`](@ref). The resulting 
+    coefficients are then converted to `Complex{T}`. If `eltype(terms)` admits a single 
+    concrete type `PauliSum{C}`, that type determines `C`. Otherwise, `C` is obtained by 
+    promoting the core types of the `PauliSum` instances in `terms` at runtime. Bare 
+    `PauliStr` instances do not participate in this promotion. If neither `eltype(terms)` 
+    nor the elements of `terms` determine `C`, the first method uses `C = T`.
+    The second method uses `T = C` when `C` can be determined, defaults to `Int` for a 
+    nonempty collection of bare strings otherwise, and throws an `ArgumentError` for 
+    an empty collection with no inferrable core type.
 
 This function also provides a third method signature:
 
     combine(f::F, ::Type{T}, terms::AbstractVector{<:$PauliStrOrSum}, 
-            simplification::Bool=true) where {F<:$AbstractCallable, T<:SignedReal} -> 
+            simplification::Bool=true; passStoredStr::Bool=false
+            ) where {F<:$AbstractCallable, T<:SignedReal} -> 
     PauliSum{T}
 
 where `f` is a callable object that transforms the coefficient associated with each 
@@ -196,12 +202,23 @@ where `f` is a callable object that transforms the coefficient associated with e
 
     f(strCoeffPair::Pair{PauliStr, <:Complex{<:SignedReal}}) -> T1
 
-where `T1` is convertible to `Complex{T}` through `Base.convert`; and for any `term` as an 
-element in `terms`, if `term isa PauliStr`, `strCoeffPair = (term => one(Complex{T}))`, 
-else (i.e., `term isa PauliSum`) `strCoeffPair = (term.str[i] => term.coeff[i])` for all 
-possible values of `i`. In other words, `strCoeffPair.first` directly references a 
-`PauliStr` stored in `terms` (i.e., no data copying). Furthermore, the level of precision 
-at which the terms are merged is also `Complex{T}`, and the returned type is `PauliSum{T}`.
+where `T1` must be convertible to `Complex{T}` through `Base.convert`. For every `term` in 
+`terms`, if `term isa PauliStr`, `term` is associated with `one(Complex{T})` to form a 
+`strCoeffPair`; else (i.e., `term isa PauliSum`) `term.str[i]::PauliStr` is associated with 
+`term.coeff[i]` to form a `strCoeffPair` at each possible value of `i`. Specifically, when 
+`passStoredStr=true`, `strCoeffPair.first` directly references each such `PauliStr` (i.e., 
+no data copying) and `strCoeffPair.second` references its associated coefficient. When 
+`passStoredStr=false` (by default), `strCoeffPair.first` instead references a fresh copy of 
+each such `PauliStr` with the copy's phase absorbed into the associated coefficient 
+(expressed as the same data type). Phase absorption can therefore overflow in the 
+stored coefficient type before `f` is called. With `passStoredStr=true`, any phase on 
+the stored string is absorbed after applying `f`. 
+
+Furthermore, this method uses `Complex{T}` for both conversion of each `f(strCoeffPair)` 
+and subsequent merging. For instance, two equal strings with coefficients `0.5` can merge 
+to give an integer in `combine(Int, terms)`, whereas `combine(last, Int, terms)` throws an 
+`InexactError`. A rational coefficient component converted to `BigFloat` is rounded once 
+from its exact value.
 
 # Examples
 ```jldoctest
@@ -209,40 +226,33 @@ julia> let s1=pauli"XXIX", s2=pauli"XIXX", f=(scPair->abs(scPair.second))
            Paulimorphic.combine(f, Float64, [1.5s1, -2s2]) == 1.5s1 + 2s2
        end
 true
+
+julia> f = (scPair->conj(scPair.second));
+
+julia> Paulimorphic.combine(f, Int, [pauli"iZ"]) == -1im * pauli"Z"
+true
+
+julia> Paulimorphic.combine(f, Int, [pauli"iZ"], passStoredStr=true) == 1im * pauli"Z"
+true
 ```
 
 !!! info
-    The returned value of this function (for any of its methods) is invariant under the 
-    permutation of `terms`, and it also does not reference any data in `terms`.
+    For the first two methods, permuting `terms` leaves the returned `PauliSum` unchanged.
+    The same holds for the third method if `f` leaves `terms` and `strCoeffPair.first` 
+    unchanged and returns the same coefficient for a given `strCoeffPair` regardless of 
+    the order in which `f` receives the pairs.
+
+    For all three methods, the returned `PauliSum` owns a copy of each Pauli string.
 """
 function combine(f::F, ::Type{T}, terms::AbstractVector{<:PauliStrOrSum}, 
-                 simplification::Bool=true) where {F<:AbstractCallable, T<:SignedReal}
-    checkCoreDataTypeForPauliSum(T)
-    isempty(terms) && (return PauliSum(T))
-
-    function coeffConverter(term::PauliStr)::Complex{T} #> Conversion, not assertion
-        f(term => one(Complex{T}))
-    end
-    function coeffConverter(term::PauliSum)
-        Iterators.map((x, y)->convert(Complex{T}, f(x=>y)), term.str, term.coeff)
-    end
-
-    #> `reduce(vcat, ::AbstractVector{<:AbstractVecOrMat})` is specialized in `Base` to 
-    #> allocate the result once thus has better performance than `mapreduce` in this case
-    strs = reduce(vcat, map(t->((t isa PauliStr) ? genMemory(t) : t.str), terms))
-    coeffs = Iterators.flatten((coeffConverter(t) for t in terms)) |> collect
-
-    PauliSum(T, strs, coeffs, simplification)
-end
-
-function combine(f::F, ::Type{T}, terms::AbstractVector{PauliStr}, simplification::Bool=true
+                 simplification::Bool=true; passStoredStr::Bool=false
                  ) where {F<:AbstractCallable, T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     isempty(terms) && (return PauliSum(T))
-    coeff = one(Complex{T})
-    coeffs = map(x->convert(Complex{T}, f(x=>coeff)), terms)
-    PauliSum(T, terms, coeffs, simplification)
+    strs, coeffs = dissectTerms(f, Complex{T}, terms, passStoredStr)
+    PauliSum(T, strs, coeffs, simplification)
 end
+
 
 function combine(::Type{T}, terms::AbstractVector{<:PauliStrOrSum}, 
                  simplification::Bool=true) where {T<:SignedReal}
@@ -257,10 +267,9 @@ function combine(::Type{T}, terms::AbstractVector{<:PauliStrOrSum},
     end
 
     #> The coefficients are concatenated following the core data-type promotion rule
-    extC = Complex{typeStable ? T1 : foldr(promoteCoreType, terms, init=Union{})}
-    strs = reduce(vcat, map(t->((t isa PauliStr) ? genMemory(t) : t.str), terms))
-    unit = genMemory(one(extC)) #> The coefficient carried by every `PauliStr`
-    coeffs = reduce(vcat, map(t->((t isa PauliStr) ? unit : t.coeff), terms))
+    C = typeStable ? T1 : foldr(promoteCoreType, terms, init=Union{})
+    extC = extendType(T, Complex{C})
+    strs, coeffs = dissectTerms(last, extC, terms, true)
     PauliSum(T, strs, coeffs, simplification)
 end
 
@@ -351,17 +360,18 @@ the result. The result does not reference any data in either `h1` or `h2`.
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, the precision level at which the coefficients of equal strings are 
-    merged is determined by 
-    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`.
+    `PauliSum`, phase absorption and term merging use the precision of 
+    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`. The resulting 
+    coefficients are then converted to `Complex{T}`.
 """
 function sub(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     strs = vcat(h1.str, h2.str)
-    half = @view strs[begin+countTerms(h1):end]
+    half = @view strs[begin+countStrings(h1):end]
     map!(x->scale!(PauliStr(x), negRea), half)
-    PauliSum(T, strs, MemoryChain(h1.coeff, h2.coeff), simplification)
+    C = extendType(T, complex( promoteCoreType(h1, h2) ))
+    PauliSum(T, strs, MemoryChain{C}(h1.coeff, h2.coeff), simplification)
 end
 
 sub(h1::PauliSum, h2::PauliSum, simplification::Bool=true) = 
@@ -387,9 +397,9 @@ either `h` or `term`.
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, the precision level at which the coefficients of equal strings are 
-    merged is determined by 
-    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`.
+    `PauliSum`, phase absorption and term merging use the precision of 
+    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`. The resulting 
+    coefficients are then converted to `Complex{T}`.
 """
 function sub(::Type{T}, h::PauliSum, term::PStrCoeffPair, simplification::Bool=true
              ) where {T<:SignedReal}
@@ -538,12 +548,14 @@ Multiply a `PauliStr` by a real or complex scalar `coeff`, returning the product
 general scalar coefficient may not be stored within a `PauliStr`, so the result is always 
 promoted to a [`PauliSum`](@ref). If `simplification=true`, the same simplification 
 procedure used by the `PauliSum` constructor (when the same-named argument is set to 
-`true`) is applied to the result. The result does not reference any data in `str`.
+`true`) is applied to the result. The phase of `str` is absorbed at the precision of 
+`$(extendType|>repr)(T, Complex{T1})` before conversion to `Complex{T}` when `T` is given. 
+The result does not reference any data in `str`.
 """
 function mul(::Type{T}, str::PauliStr, coeff::SRealOrComplex, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
-    PauliSum([str], Complex{T}(coeff), simplification)
+    PauliSum(T, [str], coeff, simplification)
 end
 
 mul(str::PauliStr, coeff::C, simplification::Bool=true) where {C<:SRealOrComplex} = 
@@ -572,19 +584,23 @@ is multiplied by `s` on the matching side while the coefficients are carried ove
 `simplification=true`, the same simplification procedure used by the `PauliSum` constructor 
 (when the same-named argument is set to `true`) is applied to the result. The result does 
 not reference any data in either `s` or `h`.
+
+When `T` is specified, phases are absorbed and equal strings are merged at the precision 
+of `$(extendType|>repr)(T, Complex{T1})`, where `T1` is the core type of `h`. The resulting 
+coefficients are then converted to `Complex{T}`.
 """
 function mul(::Type{T}, s::PauliStr, h::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     newStrs = map(ele->mul(s, ele), h.str)
-    PauliSum(newStrs, convert(Memory{Complex{T}}, h.coeff), simplification)
+    PauliSum(T, newStrs, h.coeff, simplification)
 end
 
 function mul(::Type{T}, h::PauliSum, s::PauliStr, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
     newStrs = map(ele->mul(ele, s), h.str)
-    PauliSum(newStrs, convert(Memory{Complex{T}}, h.coeff), simplification)
+    PauliSum(T, newStrs, h.coeff, simplification)
 end
 
 mul(s::PauliStr, h::PauliSum{T}, simplification::Bool=true
@@ -612,9 +628,17 @@ either `h1` or `h2`.
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, each intermediate coefficient product is evaluated at the precision level 
-    of `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))` (following the 
-    overflow checking policy of `PauliSum`) and then converted to `Complex{T}`.
+    `PauliSum`, coefficient multiplication, phase absorption and term merging use the 
+    precision of `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`, 
+    following the overflow checking policy of `PauliSum`. Only the resulting coefficients 
+    are converted to `Complex{T}`.
+
+    If either sum is empty, the product is empty and no input exponents are checked. 
+    Otherwise, in `BigFloat` arithmetic, integer and built-in floating-point components 
+    enter multiplication exactly. Rational components are rounded to the working 
+    precision first. A finite nonzero `Float16`, `Float32`, `Float64` or `BigFloat` input 
+    component outside the active MPFR exponent range raises a `DomainError`. Keep the 
+    exponent range fixed throughout the call.
 """
 function mul(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
              ) where {T<:SignedReal}
@@ -625,16 +649,23 @@ function mul(::Type{T}, h1::PauliSum, h2::PauliSum, simplification::Bool=true
     m, n = length(cL), length(cR)
     tempC = extendType(T, complex( promoteCoreType(h1, h2) ))
 
-    cs = Memory{Complex{T}}(undef, m * n)
-    ss = Memory{PauliStr}(undef, m * n)
+    nProduct = adaptMul(m, n) #> Ensure `nProduct` is representable
+    iszero(nProduct) && (return PauliSum(T))
+    checkOperandRange(tempC, cL, cR)
+    cs = Memory{tempC}(undef, nProduct)
+    ss = Memory{PauliStr}(undef, nProduct)
     k = 0
-    @inbounds for j in 1:n, i in 1:m
-        k += 1
-        cs[begin+k-1] = adaptMul(tempC(cL[begin+i-1]), tempC(cR[begin+j-1]))
-        ss[begin+k-1] = mul(sL[begin+i-1], sR[begin+j-1]) #> Phase folded into `.phase`
+    @inbounds for j in 1:n
+        b = prepareOperand(tempC, cR[begin+j-1], false)
+        for i in 1:m
+            k += 1
+            a = prepareOperand(tempC, cL[begin+i-1], false)
+            cs[begin+k-1] = adaptMul(a, b)
+            ss[begin+k-1] = mul(sL[begin+i-1], sR[begin+j-1])
+        end
     end
 
-    PauliSum(ss, cs, simplification)
+    PauliSum(T, ss, cs, simplification)
 end
 
 mul(h1::PauliSum, h2::PauliSum, simplification::Bool=true) = 
@@ -652,27 +683,60 @@ mul(promoteCoreType(h1, h2), h1, h2, simplification)
     h * coeff -> PauliSum
     coeff * h -> PauliSum
 
-Multiply `h` by a coefficient `coeff`, returning a new `PauliSum` (in the canonical form) 
-whose coefficient type is automatically promoted. If `simplification=true`, the same 
-simplification procedure used by the `PauliSum` constructor (when the same-named argument 
-is set to `true`) is applied to the result; in particular, scaling by an exact zero then 
-returns an empty `PauliSum` as the zero operator, whereas with `simplification=false`, 
-every term is retained with a zero coefficient. For in-place scaling without type 
-promotion, see [`scale!`](@ref).
+Multiply `h` by `coeff` and return a new `PauliSum` in the canonical form. The second 
+method determines the core type by promotion. Both methods pass `simplification` to 
+the [`PauliSum`](@ref) constructor as the same-named argument.
+
+If all coefficients of `h` remain finite after conversion to the type used for 
+multiplication, scaling `h` by zero returns an empty `PauliSum` when 
+`simplification=true` and a `PauliSum` retaining each distinct string with a zero 
+coefficient when `simplification=false`. If any coefficient of `h` is nonfinite after 
+conversion, scaling `h` by zero can produce a `NaN` coefficient. The returned `PauliSum` 
+retains any such coefficient regardless of the value of `simplification`. 
+When both the input and output core types are signed integers, a finite `Float16`, 
+`Float32` or `Float64` multiplier (real or complex) is applied exactly. A fractional 
+coefficient after merging raises an `InexactError`. For in-place scaling, see 
+[`scale!`](@ref).
 
 !!! info
     For the first method signature where `T` specifies the core type of the returned 
-    `PauliSum`, each intermediate coefficient product is evaluated at the precision level 
-    of `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))` (following the 
-    overflow checking policy of `PauliSum`) and then converted to `Complex{T}`.
+    `PauliSum`, the exact scaling rule above takes precedence. Otherwise, coefficient 
+    multiplication, phase absorption and term merging use the precision of 
+    `$(extendType|>repr)(T, complex( $(getCTPromoterStr(:T1, :T2)) ))`, following the 
+    overflow checking policy of `PauliSum`. Only the resulting coefficients are converted 
+    to `Complex{T}`. 
+    In `BigFloat` arithmetic, integer and built-in floating-point components enter 
+    multiplication exactly. Rational components are rounded to the working precision 
+    first. A finite nonzero `Float16`, `Float32`, `Float64` or `BigFloat` input component 
+    outside the active MPFR exponent range raises a `DomainError`. Keep the exponent 
+    range fixed throughout the call.
 """
 function mul(::Type{T}, h::PauliSum, coeff::SRealOrComplex, simplification::Bool=true
              ) where {T<:SignedReal}
     checkCoreDataTypeForPauliSum(T)
+    S = real(eltype(h.coeff))
+    if T <: Signed && S <: Signed && real(typeof(coeff)) <: IEEE754Float && isfinite(coeff)
+        m, k = computeDyadicParts(coeff)
+        #> Exact scaling commutes with phase absorption and term merging. A fractional 
+        #> product can become integral when combined with another term.
+        product = genDyadicMultiplier(T, m, k)
+        if proveCanonical(h)
+            return PauliSum(product, T, h, simplification)
+        end
+        merged = PauliSum(BigInt, map(PauliStr, h.str), h.coeff, false)
+        return PauliSum(product, T, merged, simplification)
+    end
     tempC = extendType(T, complex( promoteCoreType(h, coeff) ))
-    tempCoeff = tempC(coeff)
-    coeffs = map(x->Complex{T}(adaptMul(tempC(x), tempCoeff)), h.coeff)
-    PauliSum(h.str, coeffs, simplification)
+    checkOperandRange(tempC, coeff, h.coeff)
+    #> A real multiplier scales both components independently, even for infinities
+    tempCoeff = prepareOperand(coeff isa Real ? real(tempC) : tempC, coeff, false)
+    scale(x) = adaptMul(prepareOperand(tempC, x, false), tempCoeff)
+    #> A mapped constructor converts each value before merging. Defer narrowing 
+    #> when phases or duplicate strings may still change the result.
+    if tempC === Complex{T} || proveCanonical(h)
+        return PauliSum(scale, T, h, simplification)
+    end
+    PauliSum(T, map(PauliStr, h.str), map(scale, h.coeff), simplification)
 end
 
 mul(h::PauliSum, coeff::SRealOrComplex, simplification::Bool=true) = 
@@ -694,10 +758,21 @@ Multiply `h` by a phase `phase`, returning a new `PauliSum` in the canonical for
 `simplification=true`, the same simplification procedure used by the `PauliSum` constructor 
 (when the same-named argument is set to `true`) is applied to the result. The result does 
 not reference any data in `h`.
+
+When `T` is specified, phase multiplication and merging use the precision of 
+`$(extendType|>repr)(T, Complex{T1})`, where `T1` is the core type of `h`. The resulting 
+coefficients are then converted to `Complex{T}`.
 """
-mul(::Type{T}, h::PauliSum{T1}, phase::PhaseFactor, simplification::Bool=true
-    ) where {T<:SignedReal, T1<:SignedReal} = 
-mul(T, h, Complex{T1}(evalPhase(phase)), simplification)
+function mul(::Type{T}, h::PauliSum{T1}, phase::PhaseFactor, simplification::Bool=true
+             ) where {T<:SignedReal, T1<:SignedReal}
+    checkCoreDataTypeForPauliSum(T)
+    tempC = extendType(T, Complex{T1})
+    rotate(c) = applyPhase(accurateConvert(tempC, c), phase)
+    if tempC === Complex{T} || proveCanonical(h)
+        return PauliSum(rotate, T, h, simplification)
+    end
+    PauliSum(T, map(PauliStr, h.str), map(rotate, h.coeff), simplification)
+end
 
 mul(h::PauliSum{T}, phase::PhaseFactor, simplification::Bool=true) where {T<:SignedReal} = 
 mul(T, h, phase, simplification)
@@ -719,17 +794,35 @@ function scale!(s::PauliStr, p::PhaseFactor)
     s
 end
 
+#> Validate all exact results, including conversion to storage, before the first write.
+function mapCoeffs!(f::F, h::PauliSum{T}) where {F, T<:SignedReal}
+    T <: AbstractFloat || foreach(x -> Complex{T}(f(x)), h.coeff)
+    map!(f, h.coeff)
+    h
+end
+
+
 """
     scale!(h::PauliSum{T}, p::PhaseFactor) where {T<:SignedReal} -> PauliSum{T}
 
-Multiply `h` in place by a phase `p`, returning the mutated `h`. `p` is first converted to 
-`Complex{T}(`[`evalPhase(p)`](@ref `evalPhase(::PhaseFactor)`)`)`, then absorbed into 
-`h.coeff` (following the overflow checking policy of `PauliSum`). This is to match the 
-canonical form of `PauliSum` in which its phases are carried by coefficients rather than 
-the stored `PauliStr`.
+Multiply `h` in place by a phase `p` and return the mutated `h`. The phase is absorbed
+into the coefficients of `h`, preserving the stored precision of each `BigFloat` component.
+For exact coefficient types, overflow is checked before any coefficient is changed.
 """
-scale!(h::PauliSum{T}, p::PhaseFactor) where {T<:SignedReal} = 
-UInt8(p) > 0 ? scale!(h, Complex{T}( evalPhase(p) )) : h
+function scale!(h::PauliSum{T}, p::PhaseFactor) where {T<:SignedReal}
+    p == posRea && (return h)
+
+    #> A fixed phase in each closure lets the compiler vectorize the coefficient loop
+    rotate = if p == posImg
+        x -> applyPhase(x, posImg)
+    elseif p == negRea
+        x -> applyPhase(x, negRea)
+    else
+        x -> applyPhase(x, negImg)
+    end
+
+    mapCoeffs!(rotate, h)
+end
 
 """
     scale!(h::PauliSum, c::Union{T, Complex{T}}) where {T<:SignedReal} -> PauliSum
@@ -738,75 +831,74 @@ Multiply `h` in place by a coefficient `c`, returning the mutated `h`. `h.coeff`
 in place, thus each product `h.coeff[i] * c` must be able to be converted to 
 `eltype(h.coeff)`. For exact coefficient types (e.g., `Int`), every product is verified 
 (via the same overflow checking policy used by the constructor of `PauliSum`) before `h` is 
-mutated. `h` stays in the canonical form, whereas a product that is exactly zero is 
-retained, so `h` may no longer be in the simplified form. To obtain a `PauliSum` without 
-zero-coefficient terms, rebuild the mutated `h` via `PauliSum(h, true)`.
+mutated. For signed integer storage, a finite `Float16`, `Float32` or `Float64` 
+multiplier (real or complex) is applied exactly. A fractional product raises an 
+`InexactError`. Scaling preserves the stored strings and retains zero coefficients. 
+If `h` is in the canonical form, it stays in that form but may no longer be in the 
+simplified form. To remove zero-coefficient terms, rebuild the mutated `h` via 
+`PauliSum(h, true)`.
+
+For `BigFloat` arithmetic, the precision and exponent rules of [`$(mul|>repr)`](@ref) 
+apply. A finite nonzero floating-point input outside the active MPFR exponent range 
+raises a `DomainError` before any coefficient is changed.
 """
 function scale!(h::PauliSum{T}, c::SRealOrComplex) where {T<:SignedReal}
-    coeffs = h.coeff
-    T <: AbstractFloat || foreach(x->Complex{T}(adaptMul(x, c)), coeffs)
-    for i in eachindex(coeffs)
-        coeffs[i] = adaptMul(coeffs[i], c)
+    if T <: Signed && real(typeof(c)) <: IEEE754Float && isfinite(c)
+        m, k = computeDyadicParts(c)
+        if m isa Int64 && T <: BitSInteger && sizeof(T) <= sizeof(m)
+            #> The low k bits must vanish in every component. Check them together, 
+            #> then test both endpoints since real scaling is monotone.
+            lo = hi = bits = zero(T)
+            for z in h.coeff
+                x, y = reim(z)
+                bits |= x | y
+                lo = min(lo, x, y)
+                hi = max(hi, x, y)
+            end
+            if (bits >> k) << k == bits
+                T(widemul(lo >> k, m))
+                T(widemul(hi >> k, m))
+                #> All products now fit in T, so the second pass needs no widening.
+                let a = m
+                    map!(z -> complex((real(z) >> k)*a, (imag(z) >> k)*a), h.coeff)
+                end
+                return h
+            end
+        end
+        return mapCoeffs!(genDyadicMultiplier(T, m, k), h)
     end
-    h
+    C = promoteCoreType(h, c)
+    #> Validate every stored component before the first write.
+    checkOperandRange(C, c, h.coeff)
+    F = c isa Real ? C : Complex{C}
+    factor = C === BigFloat ? prepareOperand(F, c, false) : c
+    mapCoeffs!(h) do z
+        #> Supply a BigFloat partner so promotion cannot round the BigInt multiplier.
+        if T <: IEEE754Float && real(typeof(factor)) === BigInt
+            z = prepareOperand(Complex{BigFloat}, z, false)
+        end
+        adaptMul(z, factor)
+    end
 end
 
 
-#> Check if `op1` and `op2` are equal, under the premise that they both are operators with 
-#> only finite term coefficients. The equality is determined by whether they are identical 
-#> or form equal forms. An exact canonical form is potentially restored via 
-#> `toExactCanonicalForm` at the promoted core data type of `op1` and `op2`. If any 
-#> operator has at least one non-finite coefficient, the function exits with `missing`, or 
-#> throws an `ArgumentError` when `explicitError=true`.
-function checkEqualFinitePauliOps(op1::PauliStrOrSum, op2::PauliStrOrSum, 
-                                  explicitError::Bool=false)::MissingOr{Bool}
-    #> Early exit as soon as one operator has non-finite coefficients
-    checkFinitePauliCoeffs(op1, :op1, explicitError) || (return missing)
-    checkFinitePauliCoeffs(op2, :op2, explicitError) || (return missing)
-
-    op1 === op2 && (return true)
-
-    #> Both ops are formatted before the check to ensure argument-permutation invariance
-    T = promoteCoreType(op1, op2) #> Promoted core data type
-    isCan1, op1Local = toExactCanonicalForm(T, op1)
-    isCan2, op2Local = toExactCanonicalForm(T, op2)
-
-    isCan1 && isCan2 && op1Local == op2Local
+#> Check exact equality before taking the self-commutator shortcut. The caller has 
+#> already checked both operands. Changing the tolerance never changes the products.
+function checkSelfCommute(a::PauliStrOrSum, b::PauliStrOrSum)
+    a === b && return true
+    T = promoteCoreType(a, b)
+    #> An optional equality check must not overflow while merging unselected terms
+    if !(T <: AbstractFloat) && any(h -> h isa PauliSum && !proveCanonical(h), (a, b))
+        T = getExactSumType(T)
+    end
+    isCan1, left = toExactCanonicalForm(T, a)
+    isCan2, right = toExactCanonicalForm(T, b)
+    isCan1 && isCan2 && left == right
 end
 
 
-"""
-    checkCommute(op1::PauliStr, op2::PauliStr, onlyFinite::Bool=true) -> Bool
-
-    checkCommute(op1::PauliStr, op2::PauliSum, onlyFinite::Bool=true) -> Bool
-
-    checkCommute(op1::PauliSum, op2::PauliStr, onlyFinite::Bool=true) -> Bool
-
-    checkCommute(op1::PauliSum, op2::PauliSum, onlyFinite::Bool=true) -> Bool
-
-Return `true` if `op1` and `op2` commute. For two `PauliStr`, `false` also means they 
-anticommute. In other cases, no such dichotomy exists. When the two operators 
-explicitly act on different numbers of sites, commutation is evaluated under the implicit 
-identity-padding convention (see [`PauliStr`](@ref) and [`PauliSum`](@ref)): the sites of 
-the longer Pauli string beyond the shorter one's site count act against identities and 
-never affect the result.
-
-If `onlyFinite=true` (by default), an `ArgumentError` is thrown when `op1`, `op2`, 
-`op1 * op2`, or `op2 * op1` holds a non-finite coefficient (e.g., `Inf` or `NaN`). If 
-`onlyFinite=false`, any non-finite coefficient detected leads to `false` being returned.
-
-# Self-commutator
-In the cases where both `op1` and `op2` hold no non-finite coefficient, their commutativity 
-may be determined without evaluating `op1 * op2` or `op2 * op1`. In particular, as long as 
-`op1` and `op2` are identical objects (verified via `Base.:===`) or can form (or reform) 
-exact canonical forms that are also equal to each other, `true` is returned. The two forms 
-are constructed with the core data type promoted from those of `op1` and `op2`. Moreover, a 
-`PauliSum` with mergeable terms cannot be reconstructed in the exact canonical form with a 
-non-exact core data type (e.g., `AbstractFloat`); with an exact one (e.g., `Int` or 
-`Rational{Int}`), its terms can still be merged, following the overflow checking policy of 
-`PauliSum`.
-"""
-function checkCommute(op1::PauliStr, op2::PauliStr, ::Bool=true)::Bool
+#> The parity test is independent of coefficients, phases and norm tolerances.
+function commuteStrings(op1::PauliStr, op2::PauliStr)
     z1, x1 = op1.z, op1.x
     z2, x2 = op2.z, op2.x
     nWord = min(length(z1), length(z2))   #> Shorter string is complemented with identities
@@ -817,67 +909,386 @@ function checkCommute(op1::PauliStr, op2::PauliStr, ::Bool=true)::Bool
     iseven(parity)
 end
 
-function checkCommute(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=true)
-    res = checkEqualFinitePauliOps(op1, op2, onlyFinite)
-    ismissing(res) ? (return false) : (res && (return true))
 
-    #> Zero operators commute with any operators
-    (isExplicitZeroOp(op1) || isExplicitZeroOp(op2)) && (return true)
+#> Check whether either component cannot be negated in its own type.
+function hasMinimumComponent(c::Complex{T}) where {T<:SignedReal}
+    T <: IntegerOrRational || return false
+    x, y = numerator(real(c)), numerator(imag(c))
+    x isa BitSInteger && (x == typemin(typeof(x)) || y == typemin(typeof(y)))
+end
 
-    prod1 = mul(op1, op2)::PauliSum
-    checkFinitePauliCoeffs(prod1, Symbol("op1 * op2"), onlyFinite) || (return false)
 
-    prod2 = mul(op2, op1)::PauliSum
-    checkFinitePauliCoeffs(prod2, Symbol("op2 * op1"), onlyFinite) || (return false)
+#> Return a sum of finite components f(c) in the product group cs. Keep each 
+#> nonzero addition error in scratch until it has been added to the next term. 
+#> One accumulated residue can itself lose a small nonzero component. The 
+#> expansion assumes IEEE arithmetic (round to nearest, ties to even; gradual underflow).
+function sumProductComponent!(f::F, scratch::Vector{T}, cs) where {F, T<:AbstractFloat}
+    empty!(scratch)
+    #> Take a component of the opposite sign when available. Otherwise, two 
+    #> large components of the same sign can overflow before cancellation.
+    positive = findfirst(!signbit∘f, cs)
+    negative = findfirst(signbit∘f, cs)
+    while !isnothing(positive) || !isnothing(negative)
+        if isnothing(negative) ||
+           (!isnothing(positive) && (isempty(scratch) || signbit(last(scratch))))
+            c = cs[positive]
+            positive = findnext(!signbit∘f, cs, positive + 1)
+        else
+            c = cs[negative]
+            negative = findnext(signbit∘f, cs, negative + 1)
+        end
+        x = adaptWorkingPrecision(f(c))
+        iszero(x) && continue
+        k = 0
+        for y in scratch
+            x, r = neumaierStep(x, y)
+            isfinite(x) || return x
+            if !iszero(r)
+                k += 1
+                scratch[begin+k-1] = r
+            end
+        end
+        resize!(scratch, k)
+        iszero(x) || push!(scratch, x)
+    end
 
-    prod1 == prod2
+    #> The remaining components are ordered by increasing significance
+    total = isempty(scratch) ? zero(T) : last(scratch)
+    for i in (length(scratch)-1):-1:1
+        total, r = neumaierStep(total, scratch[begin+i-1])
+        iszero(r) && continue
+        #> At a midpoint, a still smaller component can break the tie
+        if i > 1 && signbit(r) == signbit(scratch[begin+i-2])
+            adjusted, err = neumaierStep(total, r + r)
+            iszero(err) && (total = adjusted)
+        end
+        break
+    end
+
+    if !(T <: IEEE754Float)
+        #> A restricted exponent range or a different rounding mode may lose a 
+        #> residue. Check cancellation independently in that case.
+        isSumZero(adaptWorkingPrecision∘f, T, cs) && return zero(T)
+        iszero(total) && throw(DomainError(total, "Lost a nonzero sum of products."))
+    end
+    total
+end
+
+
+#> Merge equal, phase-free strings in place. The input strings are private products 
+#> of equal site count. Return nothing after compacting both vectors.
+function mergeSelectedProducts!(ss::Vector{PauliStr}, cs::Vector{Complex{T}}
+                                ) where {T<:AbstractFloat}
+    checkPauliTermOrder(ss, cs) || sortStrings!(ss, cs, true)
+    scratch = T[]
+    k = 0
+    i = 1
+    while i <= length(ss)
+        s = ss[begin+i-1]
+        j = i + 1
+        while j <= length(ss) && ss[begin+j-1] == s
+            j += 1
+        end
+        c = cs[begin+i-1]
+        if j > i + 1
+            group = @view cs[begin+i-1:begin+j-2]
+            c = Complex(sumProductComponent!(real, scratch, group),
+                        sumProductComponent!(imag, scratch, group))
+        end
+        if !iszero(c)
+            k += 1
+            ss[begin+k-1] = s
+            cs[begin+k-1] = c
+        end
+        i = j
+    end
+    resize!(ss, k)
+    resize!(cs, k)
+    nothing
+end
+
+
+#> Sum the ordered products of stored terms accepted by selector(left, right). 
+#> The selector takes two read-only string => coefficient pairs, with a unit 
+#> coefficient for a bare string. Convert each selected product to Complex{T} 
+#> before merging. Return a simplified PauliSum{T}. The caller checks the inputs. 
+#> With onlyFinite, reject NaN in any pair and non-finite selected products or sums.
+function selectProdSum(selector::F, ::Type{T}, op1::PauliStrOrSum, op2::PauliStrOrSum, 
+                       onlyFinite::Bool=true
+                       ) where {F<:AbstractCallable, T<:SignedReal}
+    checkCoreDataTypeForPauliSum(T)
+    m, n = countStrings(op1), countStrings(op2)
+    (iszero(m) || iszero(n)) && return PauliSum(T)
+    nSite = max(countSites(op1), countSites(op2))
+    C = Complex{T}
+    checkRejected = false
+    if op1 isa PauliSum && op2 isa PauliSum
+        P = extendType(T, complex( promoteCoreType(op1, op2) ))
+        checkOperandRange(P, op1.coeff, op2.coeff)
+        S = real(P)
+        checkRejected = S <: AbstractFloat
+        if S <: IEEE754Float
+            #> If every real multiplication stays finite, neither component can 
+            #> contain Inf - Inf. Overflow in the final addition alone is harmless 
+            #> for a rejected pair.
+            bound = ldexp(one(S), exponent(floatmax(S)) ÷ 2)
+            safe(c) = abs(S(real(c))) <= bound && abs(S(imag(c))) <= bound
+            checkRejected = !(all(safe, op1.coeff) && all(safe, op2.coeff))
+        end
+    elseif T === BigFloat
+        op1 isa PauliSum && checkOperandRange(C, op1.coeff)
+        op2 isa PauliSum && checkOperandRange(C, op2.coeff)
+    end
+    if !checkRejected && (selector === Returns(false) || isExplicitZeroOp(op1) ||
+                          isExplicitZeroOp(op2))
+        return PauliSum(T)
+    end
+    ss, cs = PauliStr[], C[]
+    for j in 1:n
+        right = op2 isa PauliStr ? op2 => one(C) : indexTerm(op2, j, false)
+        for i in 1:m
+            left = op1 isa PauliStr ? op1 => one(C) : indexTerm(op1, i, false)
+            selected = selector(left, right)
+            selected || checkRejected || continue
+            #> A bare string contributes only its phase. Multiplication by a 
+            #> complex unit can round a stored BigFloat or multiply Inf by zero.
+            c = if op1 isa PauliStr
+                right.second
+            elseif op2 isa PauliStr
+                left.second
+            else
+                a = prepareOperand(P, left.second, false)
+                b = prepareOperand(P, right.second, false)
+                adaptMul(a, b)
+            end
+            if !selected
+                #> An indeterminate product remains indeterminate with weight zero
+                isnan(c) || continue
+                onlyFinite && throw(ArgumentError("NaN in a rejected coefficient product."))
+                c = adaptMul(c, zero(T))
+            end
+            product = c isa C ? c : accurateConvert(C, c)
+            if onlyFinite && !isfinite(product)
+                throw(ArgumentError("Non-finite coefficient product."))
+            end
+
+            #> Both signs must be representable for a selected anticommuting pair
+            if hasMinimumComponent(product) && checkAntiCom(left.first, right.first)
+                throw(OverflowError("Cannot negate the selected coefficient."))
+            end
+            s = mul(left.first, right.first)
+            push!(ss, countSites(s) == nSite ? s : PauliStr(s, nSite))
+            push!(cs, product)
+        end
+    end
+
+    if T <: AbstractFloat && length(ss) > 1 && all(isfinite, cs)
+        absorbPhases!(ss, cs, false)
+        mergeSelectedProducts!(ss, cs)
+    end
+    h = PauliSum(T, ss, cs)
+    onlyFinite && checkFinitePauliCoeffs(h, :selectedProducts)
+    h
+end
+
+
+#> Convert a standalone term just as for a one-term sum, without copying its string.
+function getTermCoeff(term::PStrCoeffPair)
+    c = complex(term.second)
+    checkCoreDataTypeForPauliSum(real(typeof(c)))
+    applyPhase(c, term.first.phase)
+end
+
+
+#> A mixed term/sum comparison still needs the full cancellation machinery.
+asCheckOperand(op::PauliStrOrSum) = op
+asCheckOperand(term::PStrCoeffPair) = mul(term.first, term.second)
+
+
+#> Check the sole possible contribution without building a sum or product string. 
+#> Only a rejected floating-point product can still require a NaN check.
+function checkTermNorm(select::F, left::PStrCoeffPair, 
+                       right::Union{PauliStr, PStrCoeffPair}, onlyFinite::Bool, 
+                       tolerance::Real) where {F<:AbstractCallable}
+    a = getTermCoeff(left)
+    b = right isa PauliStr ? nothing : getTermCoeff(right)
+    if !isfinite(a) || (!isnothing(b) && !isfinite(b))
+        onlyFinite && throw(ArgumentError("Non-finite input coefficient."))
+        return false
+    end
+
+    #> A simplified one-term sum drops a zero coefficient before promotion
+    (iszero(a) || (!isnothing(b) && iszero(b))) && return true
+    s = right isa PauliStr ? right : right.first
+    selected = select(left.first, s)
+    if isnothing(b)
+        checkOperandRange(typeof(a), a)
+        selected || return true
+        product = a
+    else
+        P = promote_type(typeof(a), typeof(b))
+        checkOperandRange(P, a, b)
+        selected || real(P) <: AbstractFloat || return true
+        product = adaptMul(prepareOperand(P, a, false), prepareOperand(P, b, false))
+        !selected && !isnan(product) && return true
+    end
+    if !isfinite(product)
+        onlyFinite && throw(ArgumentError("Non-finite coefficient product."))
+        return false
+    end
+
+    #> The product phase can require negating the most negative signed integer. 
+    #> Delegate that exceptional case to the same checked arithmetic as for sums.
+    if hasMinimumComponent(product)
+        return checkSumNorm(select, asCheckOperand(left), asCheckOperand(right),
+                            onlyFinite, tolerance)
+    end
+    compareCoeffNorm((product,), tolerance) <= 0
+end
+
+
+#> Test the norm of the undoubled, merged products. The selector depends only on 
+#> the exact relation of the two strings, independently of the tolerance.
+function checkSumNorm(select::F, a::PauliStrOrSum, b::PauliStrOrSum, onlyFinite::Bool, 
+                      tolerance::Real) where {F<:AbstractCallable}
+    checkFinitePauliCoeffs(a, :op1, onlyFinite) || return false
+    checkFinitePauliCoeffs(b, :op2, onlyFinite) || return false
+    skip = select === checkAntiCom && checkSelfCommute(a, b)
+    pick(l, r) = select(l.first, r.first)
+    selector = skip ? Returns(false) : pick
+    h = selectProdSum(selector, promoteCoreType(a, b), a, b, onlyFinite)
+    isempty(h.str) && return true
+    iszero(tolerance) && return false
+    onlyFinite || all(isfinite, h.coeff) || return false
+    compareCoeffNorm(h.coeff, tolerance) <= 0
+end
+
+
+function checkSelectedNorm(select::F, a, b, onlyFinite::Bool, tolerance::Real
+                           ) where {F<:AbstractCallable}
+    tolerance >= 0 || throw(ArgumentError("`normTolerance` must be non-negative."))
+    if a isa PauliSum || b isa PauliSum
+        return checkSumNorm(select, asCheckOperand(a), asCheckOperand(b), onlyFinite,
+                            tolerance)
+    elseif a isa PStrCoeffPair
+        return checkTermNorm(select, a, b, onlyFinite, tolerance)
+    else
+        return checkTermNorm(select, b, a, onlyFinite, tolerance)
+    end
 end
 
 
 """
-    checkAntiCom(op1::PauliStr, op2::PauliStr, onlyFinite::Bool=true) -> Bool
+    checkCommute(op1, op2, onlyFinite::Bool=true; normTolerance::Real=0) -> Bool
 
-    checkAntiCom(op1::PauliStr, op2::PauliSum, onlyFinite::Bool=true) -> Bool
+Test whether ``\\frac{1}{2}\\lVert [\\hat{A}, \\hat{B}]\\rVert_{\\mathrm{nF}} 
+\\leq \\mathtt{normTolerance}``, where ``\\hat{A}`` and ``\\hat{B}`` denote `op1` and 
+`op2`. For ``n`` sites, the normalized Frobenius norm is 
+``\\lVert \\hat{O}\\rVert_{\\mathrm{nF}} = 
+\\sqrt{2^{-n}\\operatorname{Tr}(\\hat{O}^\\dagger \\hat{O})}``.
 
-    checkAntiCom(op1::PauliSum, op2::PauliStr, onlyFinite::Bool=true) -> Bool
+Either operand can be a [`PauliStr`](@ref), a [`PauliSum`](@ref) or a term 
+`str => coeff` with `str::PauliStr` and a real or complex coefficient of a supported 
+core type. A bare string has unit coefficient. The implicit identity-padding convention 
+applies. The default `normTolerance=0` checks exact cancellation under the coefficient 
+arithmetic of [`evalCommute`](@ref). A negative or NaN tolerance raises an `ArgumentError`.
 
-    checkAntiCom(op1::PauliSum, op2::PauliSum, onlyFinite::Bool=true) -> Bool
+# Approximate commutation
+Sum the products of term pairs whose strings anticommute, including their phases. If 
+``c_k`` are the resulting coefficients of distinct Pauli strings, the test is 
+``\\sum_k |c_k|^2 \\leq \\mathtt{normTolerance}^2``. The tolerance never discards term 
+products. Increasing it can only relax the test. Both [`checkCommute`](@ref) and 
+[`checkAntiCom`](@ref) can return `true`, even for two bare strings when the tolerance is 
+at least one.
 
-Return `true` if `op1` and `op2` anticommute; otherwise, return `false`. For two 
-`PauliStr`, this function is the logical negation of [`checkCommute`](@ref). In other 
-cases, no such dichotomy exists. When the operators explicitly act on different numbers of 
-sites, the implicit identity-padding convention applies (see [`PauliStr`](@ref) and 
-[`PauliSum`](@ref)).
+The comparison uses the stored values of the merged coefficients, before doubling. For 
+built-in integers, rationals and binary floating-point numbers it introduces no further 
+rounding. Other real tolerances are converted with `float`.
 
-If `onlyFinite=true` (by default), an `ArgumentError` is thrown when `op1`, `op2`, 
-`op1 * op2`, or `op2 * op1` holds a non-finite coefficient (e.g., `Inf` or `NaN`). If 
-`onlyFinite=false`, any non-finite coefficient detected leads to `false` being returned.
+# Coefficient checks
+The coefficient checks are the same as for [`evalCommute`](@ref) before doubling. With 
+`onlyFinite=false`, the test returns `false` for a non-finite coefficient that would 
+raise an `ArgumentError` with `onlyFinite=true`, even with infinite tolerance.
+
+# Self-commutator
+For finite operands, `op1 === op2` or equal exact canonical forms exclude all pairs 
+from the sum. For a floating-point promotion, this comparison requires exact conversion 
+and no merging. For an exact promotion, the comparison allows merging with sufficient 
+precision to avoid integer overflow.
+
+# Examples
+```jldoctest
+julia> h = PauliSum([pauli"X", pauli"Y"], [3, 4]);
+
+julia> checkCommute(h, pauli"Z"; normTolerance=4)
+false
+
+julia> checkCommute(h, pauli"Z"; normTolerance=5)
+true
+```
 """
-function checkAntiCom(op1::PauliStr, op2::PauliStr, ::Bool=true)::Bool
-    !checkCommute(op1, op2)
+function checkCommute(op1::PauliStr, op2::PauliStr, ::Bool=true; normTolerance::Real=0)
+    normTolerance >= 0 || throw(ArgumentError("`normTolerance` must be non-negative."))
+    normTolerance >= 1 || commuteStrings(op1, op2)
 end
 
-function checkAntiCom(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=true)
-    allFinite = true
+function checkCommute(op1::Union{PauliStrOrSum, PStrCoeffPair}, 
+                      op2::Union{PauliStrOrSum, PStrCoeffPair}, onlyFinite::Bool=true; 
+                      normTolerance::Real=0)
+    checkSelectedNorm(checkAntiCom, op1, op2, onlyFinite, normTolerance)
+end
 
-    for (i, op) in zip((1, 2), (op1, op2))
-        allFinite *= checkFinitePauliCoeffs(op, Symbol(:op, i), onlyFinite)
-    end
-    allFinite || (return false)
 
-    #> Zero operators anticommute with any operators
-    (isExplicitZeroOp(op1) || isExplicitZeroOp(op2)) && (return true)
+"""
+    checkAntiCom(op1, op2, onlyFinite::Bool=true; normTolerance::Real=0) -> Bool
 
-    prod1 = mul(op1, op2)::PauliSum
-    checkFinitePauliCoeffs(prod1, Symbol("op1 * op2"), onlyFinite) || (return false)
+Test whether ``\\frac{1}{2}\\lVert \\{\\hat{A}, \\hat{B}\\}\\rVert_{\\mathrm{nF}} 
+\\leq \\mathtt{normTolerance}``, where ``\\hat{A}`` and ``\\hat{B}`` denote `op1` and 
+`op2`. For ``n`` sites, the normalized Frobenius norm is 
+``\\lVert \\hat{O}\\rVert_{\\mathrm{nF}} = 
+\\sqrt{2^{-n}\\operatorname{Tr}(\\hat{O}^\\dagger \\hat{O})}``.
 
-    prod2 = mul(op2, op1)::PauliSum
-    checkFinitePauliCoeffs(prod2, Symbol("op2 * op1"), onlyFinite) || (return false)
+Either operand can be a [`PauliStr`](@ref), a [`PauliSum`](@ref) or a term 
+`str => coeff` with `str::PauliStr` and a real or complex coefficient of a supported 
+core type. A bare string has unit coefficient. The implicit identity-padding convention 
+applies. The default `normTolerance=0` checks exact cancellation under the coefficient 
+arithmetic of [`evalAntiCom`](@ref). A negative or NaN tolerance raises an `ArgumentError`.
 
-    prod1.str == prod2.str || (return false)
-    all(zip(prod1.coeff, prod2.coeff)) do (coeff1, coeff2)
-        checkNeg(coeff1, coeff2)
-    end
+# Approximate anticommutation
+Sum the products of term pairs whose strings commute, including their phases. If 
+``c_k`` are the resulting coefficients of distinct Pauli strings, the test is 
+``\\sum_k |c_k|^2 \\leq \\mathtt{normTolerance}^2``. The tolerance never discards term 
+products. Increasing it can only relax the test. Both [`checkAntiCom`](@ref) and 
+[`checkCommute`](@ref) can return `true`, even for two bare strings when the tolerance is 
+at least one.
+
+The comparison uses the stored values of the merged coefficients, before doubling. For 
+built-in integers, rationals and binary floating-point numbers it introduces no further 
+rounding. Other real tolerances are converted with `float`.
+
+# Coefficient checks
+The coefficient checks are the same as for [`evalAntiCom`](@ref) before doubling. With 
+`onlyFinite=false`, the test returns `false` for a non-finite coefficient that would 
+raise an `ArgumentError` with `onlyFinite=true`, even with infinite tolerance.
+
+# Examples
+```jldoctest
+julia> checkAntiCom(pauli"X" => 3im, pauli"X" => 2; normTolerance=6)
+true
+
+julia> checkAntiCom(pauli"X", pauli"Z")
+true
+```
+"""
+function checkAntiCom(op1::PauliStr, op2::PauliStr, ::Bool=true; normTolerance::Real=0)
+    normTolerance >= 0 || throw(ArgumentError("`normTolerance` must be non-negative."))
+    normTolerance >= 1 || !commuteStrings(op1, op2)
+end
+
+function checkAntiCom(op1::Union{PauliStrOrSum, PStrCoeffPair}, 
+                      op2::Union{PauliStrOrSum, PStrCoeffPair}, onlyFinite::Bool=true; 
+                      normTolerance::Real=0)
+    checkSelectedNorm(checkCommute, op1, op2, onlyFinite, normTolerance)
 end
 
 
@@ -899,53 +1310,53 @@ end
 Return the commutator 
 ``[\\hat{O}_1, \\hat{O}_2] = \\hat{O}_1 \\hat{O}_2 - \\hat{O}_2 \\hat{O}_1``, with 
 ``\\hat{O}_1`` and ``\\hat{O}_2`` denoting `op1` and `op2` respectively, as a `PauliSum`. 
-The multiplications within the commutation follow the implicit identity-padding convention 
-of [`$(mul|>repr)`](@ref), so when the two operators explicitly act on different numbers of 
-sites, the returned sum explicitly acts on the larger site count. When the commutator is 
-zero (i.e., when `op1` and `op2` commute), this function returns an empty `PauliSum` as the 
-zero operator.
+The implicit identity-padding convention of [`$(mul|>repr)`](@ref) applies. A nonempty 
+`PauliSum` explicitly acts on the larger site count, even when all the longest strings are 
+discarded. An empty `PauliSum` represents the zero operator.
 
-If `onlyFinite=true` (by default), an `ArgumentError` is thrown when `op1`, `op2`, 
-`op1 * op2`, or `op2 * op1` holds a non-finite coefficient (e.g., `Inf` or `NaN`). Whenever 
-a commutator is returned under this setting, it is the zero operator if and only if 
-[`checkCommute(op1, op2, true)`](@ref `checkCommute`) also returns `true`. 
-If `onlyFinite=false`, the commutator is evaluated without these validations, in which case 
-non-finite coefficients propagate through the floating-point arithmetic (e.g., `Inf - Inf` 
-leaves a term with a `NaN` coefficient), and the result may not be consistent with 
-`checkCommute`. In either case, the coefficients of the returned commutator are still 
-subject to overflow or floating-point arithmetic errors. `onlyFinite` has no effect in 
-method `evalCommute(::PauliStr, ::PauliStr, onlyFinite::Bool)`.
+For finite operands, the commutator is twice the sum of the products of the stored term 
+pairs whose strings anticommute. Each coefficient product follows the arithmetic of 
+[`$(mul|>repr)`](@ref) at the promoted core type. Rounding occurs before cancellation and 
+doubling. A product that underflows to zero contributes zero even if its exact double would 
+be representable.
+
+After absorbing the phases, the coefficients of each resulting string are summed together. 
+For floating-point coefficients, cancellation is determined from the rounded products. The 
+result can therefore differ from combining the two separately rounded operator products.
+
+# Coefficient checks
+With `onlyFinite=true` (the default), a non-finite input coefficient or a NaN in any 
+coefficient product raises an `ArgumentError`. Overflow in a rejected pair alone is 
+harmless. A non-finite coefficient in a selected product or in the sum before doubling also 
+raises an `ArgumentError`. The final doubling can still overflow for floating-point 
+coefficients.
+
+With `onlyFinite=false`, these non-finite coefficients propagate through the arithmetic. 
+For non-finite inputs, the commutator is evaluated from the two full operator products. 
+Checked integer and rational arithmetic can throw for either setting. For two `PauliStr`, 
+`onlyFinite` has no effect.
+
+Whenever `evalCommute(op1, op2, true)` returns, the commutator is zero if and only if 
+[`checkCommute(op1, op2, true)`](@ref `checkCommute`) returns `true`.
 
 # Self-commutator
-In the cases where both `op1` and `op2` hold no non-finite coefficient, their commutativity 
-may be determined without evaluating `op1 * op2` or `op2 * op1`. In particular, as long as 
-`op1` and `op2` are identical objects (verified via `Base.:===`) or can form (or reform) 
-exact canonical forms that are also equal to each other, a zero-term `PauliSum` is 
-returned. The two forms are constructed with the core data type promoted from those of 
-`op1` and `op2`. Moreover, a `PauliSum` with mergeable terms cannot be reconstructed in the 
-exact canonical form with a non-exact core data type (e.g., `AbstractFloat`); with an exact 
-one (e.g., `Int` or `Rational{Int}`), its terms can still be merged, following the overflow 
-checking policy of `PauliSum`.
+When the operands satisfy the self-commutator condition in [`checkCommute`](@ref), all 
+pairs are rejected. The coefficient products are still subject to the NaN check.
 """
 function evalCommute(op1::PauliStr, op2::PauliStr, ::Bool=true)
-    prod1 = mul(op1, op2)
-    prod2 = mul(op2, op1)
-    prod1 == prod2 ? PauliSum(Int) : PauliSum(Int, [prod1, scale!(prod2, PhaseFactor(2))])
+    checkAntiCom(op1, op2) ? PauliSum([mul(op1, op2)], 2) : PauliSum(Int)
 end
 
 function evalCommute(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=true)
-    if isequal(checkEqualFinitePauliOps(op1, op2, onlyFinite), true)
-        return PauliSum(promoteCoreType(op1, op2))
+    T = promoteCoreType(op1, op2)
+    if !checkFinitePauliCoeffs(op1, :op1, onlyFinite) ||
+       !checkFinitePauliCoeffs(op2, :op2, onlyFinite)
+        return sub(mul(op1, op2), mul(op2, op1))
     end
-
-    prod1 = mul(op1, op2)::PauliSum
-    onlyFinite && checkFinitePauliCoeffs(prod1, Symbol("op1 * op2"))
-
-    prod2 = mul(op2, op1)::PauliSum
-    onlyFinite && checkFinitePauliCoeffs(prod2, Symbol("op2 * op1"))
-
-    coeffs = MemoryChain(prod1.coeff, map(adaptNeg, prod2.coeff))
-    PauliSum(MemoryChain(prod1.str, prod2.str), coeffs)
+    select(l, r) = checkAntiCom(l.first, r.first)
+    f = checkSelfCommute(op1, op2) ? Returns(false) : select
+    h = selectProdSum(f, T, op1, op2, onlyFinite)
+    mapCoeffs!(c -> adaptAdd(c, c), h)
 end
 
 
@@ -967,43 +1378,73 @@ end
 Return the anticommutator 
 ``\\{\\hat{O}_1, \\hat{O}_2\\} = \\hat{O}_1 \\hat{O}_2 + \\hat{O}_2 \\hat{O}_1``, with 
 ``\\hat{O}_1`` and ``\\hat{O}_2`` denoting `op1` and `op2` respectively, as a `PauliSum`. 
-The multiplications within the anticommutation follow the implicit identity-padding 
-convention of [`$(mul|>repr)`](@ref), so when the two operators explicitly act on different 
-numbers of sites, the returned sum explicitly acts on the larger site count. When the 
-anticommutator is zero (i.e., when `op1` and `op2` anticommute), this function returns an 
-empty `PauliSum` as the zero operator.
+The implicit identity-padding convention of [`$(mul|>repr)`](@ref) applies. A nonempty 
+`PauliSum` explicitly acts on the larger site count, even when all the longest strings are 
+discarded. An empty `PauliSum` represents the zero operator.
 
-If `onlyFinite=true` (by default), an `ArgumentError` is thrown when `op1`, `op2`, 
-`op1 * op2`, or `op2 * op1` holds a non-finite coefficient (e.g., `Inf` or `NaN`). Whenever 
-an anticommutator is returned under this setting, it is the zero operator if and only if 
-[`checkAntiCom(op1, op2, true)`](@ref `checkAntiCom`) also returns `true`. 
-If `onlyFinite=false`, the anticommutator is evaluated without these validations, in which 
-case non-finite coefficients propagate through the floating-point arithmetic (e.g., 
-`Inf - Inf` leaves a term with a `NaN` coefficient), and the result may not be consistent 
-with `checkAntiCom`. In either case, the coefficients of the returned anticommutator are 
-still subject to overflow or floating-point arithmetic errors. `onlyFinite` has no effect 
-in method `evalAntiCom(::PauliStr, ::PauliStr, onlyFinite::Bool)`.
+For finite operands, the anticommutator is twice the sum of the products of the stored term 
+pairs whose strings commute. Each coefficient product follows the arithmetic of 
+[`$(mul|>repr)`](@ref) at the promoted core type. Rounding occurs before cancellation and 
+doubling. A product that underflows to zero contributes zero even if its exact double would 
+be representable.
+
+After absorbing the phases, the coefficients of each resulting string are summed together. 
+For floating-point coefficients, cancellation is determined from the rounded products. The 
+result can therefore differ from combining the two separately rounded operator products.
+
+# Coefficient checks
+With `onlyFinite=true` (the default), a non-finite input coefficient or a NaN in any 
+coefficient product raises an `ArgumentError`. Overflow in a rejected pair alone is 
+harmless. A non-finite coefficient in a selected product or in the sum before doubling also 
+raises an `ArgumentError`. The final doubling can still overflow for floating-point 
+coefficients.
+
+With `onlyFinite=false`, these non-finite coefficients propagate through the arithmetic. 
+For non-finite inputs, the anticommutator is evaluated from the two full operator products. 
+Checked integer and rational arithmetic can throw for either setting. For two `PauliStr`, 
+`onlyFinite` has no effect.
+
+Whenever `evalAntiCom(op1, op2, true)` returns, the anticommutator is zero if and only if 
+[`checkAntiCom(op1, op2, true)`](@ref `checkAntiCom`) returns `true`.
 """
 function evalAntiCom(op1::PauliStr, op2::PauliStr, ::Bool=true)
-    prod1 = mul(op1, op2)
-    prod2 = mul(op2, op1)
-    prod1 == prod2 ? PauliSum(Int, [prod1, prod2]) : PauliSum(Int)
+    checkCommute(op1, op2) ? PauliSum([mul(op1, op2)], 2) : PauliSum(Int)
 end
 
 function evalAntiCom(op1::PauliStrOrSum, op2::PauliStrOrSum, onlyFinite::Bool=true)
-    if onlyFinite
-        for (i, op) in zip((1, 2), (op1, op2))
-            checkFinitePauliCoeffs(op, Symbol(:op, i))
-        end
+    T = promoteCoreType(op1, op2)
+    if !checkFinitePauliCoeffs(op1, :op1, onlyFinite) ||
+       !checkFinitePauliCoeffs(op2, :op2, onlyFinite)
+        return add(mul(op1, op2), mul(op2, op1))
+    end
+    select(l, r) = checkCommute(l.first, r.first)
+    h = selectProdSum(select, T, op1, op2, onlyFinite)
+    mapCoeffs!(c -> adaptAdd(c, c), h)
+end
+
+
+#> At a floating-point promotion, preserve each operand's stored precision.
+function formatAdjointOperand(::Type{T}, op::PauliStrOrSum) where {T<:SignedReal}
+    if !(T <: AbstractFloat) || op isa PauliStr
+        return toExactCanonicalForm(T, op, true)
+    end
+    S = real(eltype(op.coeff))
+    S <: AbstractFloat && (return toExactCanonicalForm(op, true))
+    if proveCanonical(op)
+        h = any(iszero, op.coeff) ? PauliSum(p->!iszero(p.second), op, false) : op
+        return true => h
     end
 
-    prod1 = mul(op1, op2)::PauliSum
-    onlyFinite && checkFinitePauliCoeffs(prod1, Symbol("op1 * op2"))
-
-    prod2 = mul(op2, op1)::PauliSum
-    onlyFinite && checkFinitePauliCoeffs(prod2, Symbol("op2 * op1"))
-
-    PauliSum(MemoryChain(prod1.str, prod2.str), MemoryChain(prod1.coeff, prod2.coeff))
+    #> Reject duplicates after padding, before any addition. Widen an exact component 
+    #> if necessary so that absorbing a phase can negate its most negative value.
+    strs = sanitize(op.str)
+    if !allEqualSiteCounts(strs)
+        n = countSites(op)
+        strs = map(s -> PauliStr(s, n), strs)
+    end
+    allUniquePauliBits(strs) || (return false => op)
+    W = S <: Union{BitSInteger, Rational{<:BitSInteger}} ? widen(S) : S
+    true => PauliSum(W, strs, op.coeff)
 end
 
 
@@ -1028,9 +1469,9 @@ operators, `op1` and `op2` explicitly acting on different numbers of sites (indi
 [`countSites`](@ref)) are not considered the adjoints of each other.
 
 # Verification of mergeable terms
-The verification is made at the promoted core data type of `op1` and `op2`. When `op1` and 
-`op2` are not identical and either of them has mergeable terms, the function will return 
-`false` if that type is not an exact numeric type (e.g., `AbstractFloat`) to avoid 
+Canonical terms are compared at their stored precisions. The promoted core type determines 
+whether merging is exact. When `op1` and `op2` are distinct and either has mergeable 
+terms, the function returns `false` for a non-exact type (e.g., `AbstractFloat`) to avoid 
 potential false positives resulting from rounding errors during the merging. To have such 
 an operator verified with its terms merged, canonicalize it first (e.g., via 
 `PauliSum(op1)`). For an exact promoted core data type (e.g., `Int` or `Rational{Int}`), 
@@ -1048,10 +1489,9 @@ end
 function checkAdjoint(op1::PauliStrOrSum, op2::PauliStrOrSum)
     op1 === op2 && (return isHermitian(op1))
 
-    #> Both ops are formatted before the check to ensure argument-permutation invariance
     T = promoteCoreType(op1, op2) #> Promoted core data type
-    isCan1, op1Local = toExactCanonicalForm(T, op1, true)
-    isCan2, op2Local = toExactCanonicalForm(T, op2, true)
+    isCan1, op1Local = formatAdjointOperand(T, op1)
+    isCan2, op2Local = formatAdjointOperand(T, op2)
     (isCan1 && isCan2) || (return false)
 
     op1Local.str == op2Local.str || (return false) #> Strings are phase-less
@@ -1081,14 +1521,23 @@ end
 
     h' -> PauliSum
 
-Return the Hermitian adjoint (namely the Hermitian conjugate) of `h`. The result is in the 
-canonical form and does not reference any data in `h`; the coefficients are conjugated 
-following the overflow checking policy of `PauliSum`. If `simplification=true`, the same 
-simplification procedure used by the `PauliSum` constructor (when the same-named argument 
-is set to `true`) is applied to the result; `h'` is equivalent to `toAdjoint(h)`. For an 
-input `h` in the simplified form (e.g., as produced by the constructor of `PauliSum`), the 
-adjoint is an involution: 
+Return the Hermitian adjoint of `h` in the canonical form. The result does not reference 
+any data in `h`. Coefficient conjugation follows the overflow checking policy of 
+[`PauliSum`](@ref). With `simplification=true`, terms with zero coefficients are dropped. 
+The expression `h'` is equivalent to `toAdjoint(h)`.
 
+For a fixed-width signed integer type `S`, conjugation throws an `OverflowError` if 
+`T === S` and a stored imaginary part equals `typemin(S)`, or if `T === Rational{S}` and 
+the numerator of a stored imaginary part equals `typemin(S)`.
+
+# Comparison with the adjoint
+Suppose [`isCanonical(h, true)`](@ref `isCanonical`) returns `true`, so that `h` is in the 
+simplified form and is sanitized. If the conjugate of every stored coefficient is 
+representable in `Complex{T}`, `h == h'` is equivalent to 
+[`isHermitian(h)`](@ref `isHermitian`). If, in addition, no coefficient contains a NaN, the 
+adjoint is an involution under `==`, i.e., `(h')' == h`.
+
+# Examples
 ```jldoctest
 julia> h = PauliSum([pauli"XXIXX", pauli"XXIYX"], [1, im]);
 
@@ -1096,7 +1545,11 @@ julia> (h')' == h
 true
 ```
 """
-toAdjoint(h::PauliSum, simplification::Bool=true) = 
-PauliSum(map(toAdjoint, h.str), map(adaptConj, h.coeff), simplification)
+function toAdjoint(h::PauliSum, simplification::Bool=true)
+    hStrs = h.str
+    #> Strings with phase `posRea` are self-adjoint and need no `toAdjoint` which allocates
+    strs = all(str->isequal(posRea, str.phase), hStrs) ? hStrs : map(toAdjoint, hStrs)
+    PauliSum(strs, map(adaptConj, h.coeff), simplification)
+end
 
 Base.adjoint(op::PauliStrOrSum) = toAdjoint(op)

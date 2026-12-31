@@ -155,7 +155,7 @@ end
     strs = [pauli"IZ", pauli"X", pauli"-XI", pauli"iYI", pauli"-", pauli"IX", pauli"-IX", 
             pauli"ZZ"]
     hRaw = rawPSum(Int, strs, [2, 1, 3, 1, 5, 4, 4, 0])
-    @test !isCanonical(hRaw) && countTerms(hRaw) == 8 && countSites(hRaw) == 2
+    @test !isCanonical(hRaw) && countStrings(hRaw) == 8 && countSites(hRaw) == 2
     coeffsRaw = [2, 1, -3, -1, -5, 4, -4, 0]
     info = 3 => (UInt[0, 2, 2, 2, 0, 1, 1, 0], UInt[1, 0, 0, 2, 0, 0, 0, 3], coeffsRaw)
     @test formatPauliOpMatInfo(Int, hRaw) == info
@@ -229,6 +229,30 @@ end
     @test_throws OverflowError assembleRaw(hOver)
     @test assembleRaw(rawPSum(Int8, strsX, Int8[100, -100, 100])).mat == 
           toMatrix(PauliSum(hOver, false)) == [0 100; 100 0]
+end
+
+@testset "Matrix entry precision" begin
+    setprecision(BigFloat, 8) do
+        h = PauliSum([pauli"X"], [big(258)//257])
+        @test toMatrix(BigFloat, h)[2, 1] == 1
+        x = BigFloat(1025; precision=64)
+        h = PauliSum([pauli"I", pauli"X"], [x, x])
+        m = toMatrix(h)
+        @test m[1, 1] == m[2, 1] == 1025
+        @test precision(real(m[1, 1])) == 64
+        c = complex(x, BigFloat(513; precision=32))
+        y = PauliSum([pauli"Y"], [c])
+        mY = toMatrix(y)
+        @test mY[2, 1] == complex(-513, 1025) && mY[1, 2] == complex(513, -1025)
+        @test precision.(reim(mY[2, 1])) == (32, 64)
+        @test toMatrix!(zeros(Complex{BigFloat}, 2, 2), y) == mY
+        m = toMatrix(PauliSum([pauli"Z"], [c]))
+        @test m[1, 1] == c && m[2, 2] == complex(-1025, -513)
+        @test precision.(reim(m[2, 2])) == (64, 32)
+        @test precision(BigFloat) == 8
+        h = PauliSum([pauli"I", pauli"Z"], [x, BigFloat(-1024)])
+        @test iszero(toMatrix(h)[1, 1])
+    end
 end
 
 @testset "toMatrix" begin
@@ -420,6 +444,18 @@ end
           5 .* toMatrix(pauli"X")
     @test toMatrix(PauliSum(hd)) == 5 .* toMatrix(pauli"X")
     @test toMatrix(Float64, hd, requireCanonical=false) == 5 .* toMatrix(pauli"X")
+    #>> Repair on a private copy, including before promoting a shorter string.
+    raw = PauliSum([pauli"Z", pauli"X"], [2, 3])
+    s = first(raw.str)
+    s.x[end] |= UInt(2)
+    before = deepcopy(raw)
+    @test_throws ArgumentError toMatrix(raw)
+    @test toMatrix(raw, requireCanonical=false) == [2 3; 3 -2]
+    @test raw == before && first(raw.str) === s
+    raw.str[end] = pauli"ZI"
+    before = deepcopy(raw)
+    @test toMatrix(raw, requireCanonical=false) == 5 .* toMatrix(pauli"ZI")
+    @test raw == before && first(raw.str) === s
     #>> A phase left inside a stored string (through the aliasing form of `indexTerm`)
     hp = PauliSum([pauli"X", pauli"Z"], [1.0, 2.0])
     indexTerm(hp, 1, false).first.phase = negRea #> The first stored term is `Z`
@@ -478,7 +514,7 @@ end
     hDiag = PauliSum([genZZStr(i, j) for i in 1:nDiag for j in (i + 1):nDiag], 
                      ones(nDiag * (nDiag - 1) ÷ 2))
     nXMask, (xMasksDiag, zMasksDiag, coeffsDiag) = formatPauliOpMatInfo(Float64, hDiag)
-    @test nXMask == 1 && length(coeffsDiag) == countTerms(hDiag) == 66
+    @test nXMask == 1 && length(coeffsDiag) == countStrings(hDiag) == 66
     matDiag = toMatrix(hDiag) #> This call also compiles the one measured below
     @test nnz(matDiag) == 2^nDiag
     @test (@allocated toMatrix(hDiag)) < 2^20 #> 1 MiB

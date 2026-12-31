@@ -28,7 +28,7 @@ decompose
 ```@docs
 countSites
 countWeight
-countTerms
+countStrings
 indexSite
 indexTerm
 listTerms

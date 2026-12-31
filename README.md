@@ -44,8 +44,8 @@ xs = [stamp!(PauliStr(n), i, symX)    for i in 1:n  ] # Xᵢ:     stamp X onto s
 
 H = PauliSum([zz; xs], [fill(-J, n-1); fill(-h, n)])  # Canonical-form `PauliSum`
 
-countTerms(H), countSites(H)  # `(7, 4)`
-isHermitian(H)                # `true`
+countStrings(H), countSites(H)  # `(7, 4)`
+isHermitian(H)                  # `true`
 
 # Small operators can also be written out with the `pauli"..."` literal and assembled with 
 # the overloaded `*` and `+`. Since every `PauliSum` is kept in canonical form, the two 

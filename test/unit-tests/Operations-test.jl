@@ -1638,6 +1638,28 @@ end
     before = deepcopy(hidden)
     @test !checkAdjoint(hidden, PauliSum([pauli"X"], 2.0))
     @test hidden == before
+
+    #> A zero term with another phase still makes the comparison inexact.
+    dup = PauliSum([pauli"X", pauli"Y"], Int8[1, 0], false)
+    dup.str[end] = pauli"iX"
+    ref = PauliSum([pauli"X"], 1.0)
+    before = deepcopy(dup)
+    @test !checkAdjoint(dup, ref) && !checkAdjoint(ref, dup)
+    @test dup == before
+
+    #> A successful comparison must leave both phase and unused bits untouched.
+    for n in (1, 65)
+        raw = PauliSum(Int8, [pauli"X", pauli"Y", pauli"Z"])
+        raw.coeff .= (1, 2, 0)
+        raw.str .= [PauliStr(s, n) for s in (pauli"iX", pauli"-Z", pauli"Y")]
+        first(raw.str).x[end] |= UInt(2)
+        ref = PauliSum([PauliStr(s, n) for s in (pauli"X", pauli"Z")], 
+                       ComplexF64[-im, -2])
+        before = deepcopy(raw)
+        @test checkAdjoint(raw, ref) && checkAdjoint(ref, raw)
+        @test raw == before
+    end
+
     hNaN = PauliSum([pauli"X"], NaN)
     @test !checkAdjoint(hNaN, hNaN) && !checkAdjoint(hNaN, PauliSum(hNaN))
 

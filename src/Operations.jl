@@ -860,23 +860,39 @@ end
 function collectExactTerms(::Type{W}, h::PauliSum; merge::Bool=true, 
                            simplification::Bool=false) where 
                           {W<:IntegerOrRational{<:Signed}}
-    n = countSites(h)
-    strs = map(s -> PauliStr(s, n, posRea), h.str)
+    #> With equal site counts, check uniqueness on the sanitized input before 
+    #> copying any clean strings. Phase is the last sort key, so terms that differ 
+    #> only in phase are still adjacent. Otherwise pad before checking uniqueness.
+    deferCopy = !merge && allEqualSiteCounts(h.str)
+    strs = if deferCopy
+        sanitize(h.str)
+    else
+        n = countSites(h)
+        map(s -> PauliStr(s, n, posRea), h.str)
+    end
     scope = sortPermStrings(strs)
-    !merge && !allUniquePauliBits(strs, scope) && return nothing
+    if !merge
+        allUniquePauliBits(strs, scope) || return nothing
+        #> Even a zero coefficient must participate in the duplicate check.
+        simplification && filter!(i -> !iszero(h.coeff[begin+i-1]), scope)
+    end
 
     ss, cs = PauliStr[], Complex{W}[]
+    if !merge
+        sizehint!(ss, length(scope))
+        sizehint!(cs, length(scope))
+    end
     for i in scope
         s = strs[begin+i-1]
         c = applyPhase(Complex{W}(h.coeff[begin+i-1]), h.str[begin+i-1].phase)
-        if !isempty(ss) && last(ss) == s
+        if merge && !isempty(ss) && last(ss) == s
             cs[end] = adaptAdd(last(cs), c)
         else
-            push!(ss, s)
+            push!(ss, deferCopy ? PauliStr(s, s.n, posRea) : s)
             push!(cs, c)
         end
     end
-    if simplification
+    if merge && simplification
         keep = findall(!iszero, cs)
         return (str=ss[keep], coeff=cs[keep])
     end
